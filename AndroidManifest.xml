@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="net.sharkpp.android.scootback"
-    android:versionCode="10"
-    android:versionName="0.6.0">
+    android:versionCode="11"
+    android:versionName="0.6.1">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -36,7 +36,8 @@
 
     <application
         android:label="ちょこっとさがって！"
-        android:icon="@drawable/icon"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity
