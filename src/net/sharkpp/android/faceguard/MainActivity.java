@@ -64,7 +64,7 @@ int pad = 40;
 root.setPadding(pad, pad, pad, pad);
 
 TextView title = new TextView(this);
-title.setText("近すぎガード v0.2.1");
+title.setText("近すぎガード v0.2.2");
 title.setTextSize(24);
 root.addView(title);
 
@@ -258,7 +258,8 @@ String est = GuardService.estimatedCm > 0
 liveView.setText(String.format(Locale.JAPAN,
 "状態: %s%s\n前面アプリ: %s\n推定距離: %s（顔信頼度 %.2f, ratio %.3f）\n近接: %s / 照度: %s",
 GuardService.status,
-GuardService.tooClose? "": "",
+GuardService.tooClose ? "【近すぎ】" : "",
+GuardService.foregroundPackage.isEmpty() ? "—" : GuardService.foregroundPackage,
 est,
 GuardService.faceConfidence,
 GuardService.currentRatio,
