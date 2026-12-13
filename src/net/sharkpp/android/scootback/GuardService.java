@@ -62,6 +62,8 @@ import java.util.Set;
 public class GuardService extends Service implements SensorEventListener {
 
     public static final String ACTION_STOP = "net.sharkpp.android.scootback.STOP";
+    public static final String ACTION_HIDE_OVERLAY =
+            "net.sharkpp.android.scootback.HIDE_OVERLAY";
     public static final String PREFS = "scootback";
 
     // Live state read by MainActivity (same process).
@@ -139,8 +141,10 @@ public class GuardService extends Service implements SensorEventListener {
         boolean targetOnly = prefs.getBoolean("targetOnly", true);
         boolean should;
         if (uiVisible) {
-            // Own UI on screen: always measure distance (no overlay).
+            // Own UI on screen: always measure distance, never overlay,
+            // so settings stay usable. Status is shown in the UI instead.
             should = true;
+            hideOverlay();
             if (cameraActive) status = "監視中（この画面では測定のみ）";
         } else if (!targetOnly) {
             should = true;
@@ -235,6 +239,10 @@ public class GuardService extends Service implements SensorEventListener {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_HIDE_OVERLAY.equals(intent.getAction())) {
+            hideOverlay();
+            return START_STICKY;
+        }
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             stopSelf();
             return START_NOT_STICKY;
@@ -644,7 +652,7 @@ public class GuardService extends Service implements SensorEventListener {
         if (!tooClose && closeSince != 0 && now - closeSince >= TRIGGER_SUSTAIN_MS) {
             tooClose = true;
             tooCloseSince = now;
-            if (prefs.getBoolean("vibrate", true)) vibrate();
+            if (!uiVisible && prefs.getBoolean("vibrate", true)) vibrate();
         }
         if (tooClose && farSince != 0 && now - farSince >= CLEAR_SUSTAIN_MS) {
             tooClose = false;

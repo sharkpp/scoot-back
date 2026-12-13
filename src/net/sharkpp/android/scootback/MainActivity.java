@@ -28,6 +28,7 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -42,7 +43,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
+import java.security.MessageDigest;
 
 public class MainActivity extends Activity {
 
@@ -69,6 +72,16 @@ private LinearLayout debugContainer;
 private TextView logView;
 private EditText calibDistInput;
 private boolean initializing = true;
+private LinearLayout lockContainer;
+private TextView lockQuestionView;
+private TextView lockErrorView;
+private EditText lockInput;
+private int lockAnswer = 0;
+private boolean unlocked = false;
+private long lockGraceUntil = 0;
+private Spinner lockSpinner;
+private View changePasscodeRow;
+private final Random random = new Random();
 
 private final Handler handler = new Handler(Looper.getMainLooper());
 private final Runnable poll = new Runnable() {
@@ -103,15 +116,15 @@ content.setOrientation(LinearLayout.VERTICAL);
 
 // ---- 状態 ----
 content.addView(sectionHeader("状態"));
-statusView = new TextView(this);
-statusView.setTextSize(18);
-statusView.setPadding(dp(16), dp(8), dp(16), 0);
-content.addView(statusView);
 distanceView = new TextView(this);
-distanceView.setTextSize(16);
-distanceView.setTextColor(COLOR_SUB);
-distanceView.setPadding(dp(16), dp(2), dp(16), dp(8));
+distanceView.setTextSize(20);
+distanceView.setPadding(dp(16), dp(8), dp(16), 0);
 content.addView(distanceView);
+statusView = new TextView(this);
+statusView.setTextSize(16);
+statusView.setTextColor(COLOR_SUB);
+statusView.setPadding(dp(16), dp(2), dp(16), dp(8));
+content.addView(statusView);
 
 startStopButton = new Button(this);
 startStopButton.setAllCaps(false);
@@ -313,6 +326,25 @@ batteryView, new View.OnClickListener() {
 requestBatteryExemption();
 }
 }));
+lockSpinner = spinner(new String[]{"なし", "パスコード", "九九"},
+prefs.getInt("lockMode", 0),
+new AdapterView.OnItemSelectedListener() {
+@Override public void onItemSelected(AdapterView<?> parent, View view,
+int position, long id) {
+if (initializing) return;
+onLockModeSelected(position);
+}
+@Override public void onNothingSelected(AdapterView<?> parent) {
+}
+});
+content.addView(controlRow("設定ロック", "設定画面を開くときに解除が必要になる", lockSpinner));
+changePasscodeRow = clickableRow("パスコードを変更", "4桁の数字", statusMark(),
+new View.OnClickListener() {
+@Override public void onClick(View v) {
+promptSetPasscode(false);
+}
+});
+content.addView(changePasscodeRow);
 content.addView(switchRow("デバッグモード", "センサー一覧・診断ログ・詳細値を表示する",
 prefs.getBoolean("debugMode", false),
 new Switch.OnCheckedChangeListener() {
@@ -377,9 +409,15 @@ ScrollView scroll = new ScrollView(this);
 scroll.addView(content);
 root.addView(scroll, new LinearLayout.LayoutParams(
 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-setContentView(root);
+FrameLayout frame = new FrameLayout(this);
+frame.addView(root);
+lockContainer = buildLockView();
+frame.addView(lockContainer);
+setContentView(frame);
 
 initializing = false;
+updateLockRows();
+showLockIfNeeded();
 updateTargetAppsSub();
 updateDebugVisibility();
 updateLive();
@@ -388,11 +426,20 @@ updateLive();
 @Override
 protected void onResume() {
 super.onResume();
+GuardService.uiVisible = true;
+if (GuardService.running) {
+startService(new Intent(this, GuardService.class)
+.setAction(GuardService.ACTION_HIDE_OVERLAY));
+}
+if (System.currentTimeMillis() < lockGraceUntil) unlocked = true;
+showLockIfNeeded();
 handler.post(poll);
 }
 
 @Override
 protected void onPause() {
+GuardService.uiVisible = false;
+unlocked = false;
 handler.removeCallbacks(poll);
 super.onPause();
 }
@@ -503,8 +550,8 @@ new AlertDialog.Builder(this)
 // ---------- state display ----------
 
 private void updateLive() {
-statusView.setText(GuardService.status
-+ (GuardService.tooClose? "": ""));
+statusView.setText("状態: " + GuardService.status
++ (GuardService.tooClose ? "（ちかすぎるよ！）" : ""));
 distanceView.setText(GuardService.estimatedCm > 0
 ? String.format(Locale.JAPAN, "推定距離: %.0f cm", GuardService.estimatedCm)
 : "推定距離: —");
@@ -603,6 +650,7 @@ popup("次に開く画面で「他のアプリの上に重ねて表示」を許�
 + "2. 右上の「︙」→「制限付き設定を許可」を選ぶ（認証あり）\n"
 + "3. もう一度この画面に戻って許可をONにする\n"
 + "の順で解除できます。");
+lockGraceUntil = System.currentTimeMillis() + 60000;
 startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
 Uri.parse("package:" + getPackageName())));
 }
@@ -613,24 +661,26 @@ if (checkSelfPermission(Manifest.permission.CAMERA)
 popup("先にカメラ権限を許可してください。");
 return;
 }
+Intent i = new Intent(this, GuardService.class);
+if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+else startService(i);
+// Measurement in this app works regardless; warn about what is missing
+// for the actual warning function.
+StringBuilder missing = new StringBuilder();
 if (!Settings.canDrawOverlays(this)) {
-popup("先にオーバーレイ権限（他のアプリの上に重ねて表示）を許可してください。");
-return;
+missing.append("・オーバーレイ権限がないため警告は表示されません\n");
 }
 if (prefs.getBoolean("targetOnly", true)) {
 Set<String> targets = prefs.getStringSet("targetPackages", null);
 if (targets == null || targets.isEmpty()) {
-popup("先に対象アプリを選んでください。");
-return;
-}
-if (!hasUsageAccess()) {
-popup("前面アプリの判定に「使用状況アクセス」が必要です。先に許可してください。");
-return;
+missing.append("・対象アプリが未選択のため、他のアプリでは監視しません\n");
+} else if (!hasUsageAccess()) {
+missing.append("・使用状況アクセスがないため、対象アプリを判定できません\n");
 }
 }
-Intent i = new Intent(this, GuardService.class);
-if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
-else startService(i);
+if (missing.length() > 0) {
+popup("監視を開始しました。この画面では距離測定が有効です。\n\n" + missing);
+}
 }
 
 private void calibrate() {
@@ -666,6 +716,7 @@ if (pm!= null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
 popup("すでに電池の最適化から除外されています。");
 return;
 }
+lockGraceUntil = System.currentTimeMillis() + 60000;
 startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
 Uri.parse("package:" + getPackageName())));
 } catch (Exception e) {
@@ -693,6 +744,7 @@ popup("次に開く画面で「ちょこっとさがって！」を選んで、�
 + "「アプリはアクセスを拒否されました」と出る場合は、設定 → アプリ → ちょこっとさがって！ → "
 + "右上の「︙」→「制限付き設定を許可」を先に実行してください。");
 try {
+lockGraceUntil = System.currentTimeMillis() + 60000;
 startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
 } catch (Exception e) {
 popup("設定画面を開けませんでした: " + e.getMessage());
@@ -753,6 +805,189 @@ popup("対象アプリを " + selected.size() + " 件選びました。"
 })
 .setNegativeButton("キャンセル", null)
 .show();
+}
+
+// ---------- settings lock ----------
+
+private LinearLayout buildLockView() {
+LinearLayout lock = new LinearLayout(this);
+lock.setOrientation(LinearLayout.VERTICAL);
+lock.setGravity(Gravity.CENTER);
+lock.setBackgroundColor(Color.WHITE);
+lock.setPadding(dp(32), dp(32), dp(32), dp(32));
+lock.setClickable(true);
+TextView title = new TextView(this);
+title.setText("ちょこっとさがって！");
+title.setTextSize(24);
+title.setGravity(Gravity.CENTER);
+lock.addView(title);
+lockQuestionView = new TextView(this);
+lockQuestionView.setTextSize(20);
+lockQuestionView.setGravity(Gravity.CENTER);
+lockQuestionView.setPadding(0, dp(24), 0, dp(12));
+lock.addView(lockQuestionView);
+lockInput = new EditText(this);
+lockInput.setInputType(InputType.TYPE_CLASS_NUMBER
+| InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+lockInput.setGravity(Gravity.CENTER);
+lockInput.setTextSize(22);
+lock.addView(lockInput);
+lockErrorView = new TextView(this);
+lockErrorView.setTextColor(0xFFC62828);
+lockErrorView.setGravity(Gravity.CENTER);
+lockErrorView.setPadding(0, dp(8), 0, dp(8));
+lock.addView(lockErrorView);
+Button unlockButton = new Button(this);
+unlockButton.setText("ロックを外す");
+unlockButton.setAllCaps(false);
+unlockButton.setTextSize(17);
+unlockButton.setTextColor(Color.WHITE);
+unlockButton.setBackgroundColor(COLOR_SECTION);
+unlockButton.setOnClickListener(new View.OnClickListener() {
+@Override public void onClick(View v) {
+tryUnlock();
+}
+});
+lock.addView(unlockButton);
+lock.setVisibility(View.GONE);
+return lock;
+}
+
+private void showLockIfNeeded() {
+int mode = prefs.getInt("lockMode", 0);
+if (mode == 0 || unlocked) {
+lockContainer.setVisibility(View.GONE);
+return;
+}
+lockErrorView.setText("");
+lockInput.setText("");
+if (mode == 1) {
+lockQuestionView.setText("パスコードを入れてね");
+} else {
+int a = 6 + random.nextInt(4);
+int b = 6 + random.nextInt(4);
+lockAnswer = a * b;
+lockQuestionView.setText(a + " × " + b + " = ?");
+}
+lockContainer.setVisibility(View.VISIBLE);
+}
+
+private void tryUnlock() {
+int mode = prefs.getInt("lockMode", 0);
+String input = lockInput.getText().toString().trim();
+boolean ok = false;
+if (mode == 1) {
+ok = hashPasscode(input).equals(prefs.getString("passcodeHash", ""));
+} else if (mode == 2) {
+try {
+ok = Integer.parseInt(input) == lockAnswer;
+} catch (Exception ignored) {
+}
+}
+if (ok) {
+unlocked = true;
+lockContainer.setVisibility(View.GONE);
+} else {
+lockErrorView.setText("ちがうみたい。もう一度どうぞ");
+lockInput.setText("");
+if (mode == 2) {
+int a = 6 + random.nextInt(4);
+int b = 6 + random.nextInt(4);
+lockAnswer = a * b;
+lockQuestionView.setText(a + " × " + b + " = ?");
+}
+}
+}
+
+private void updateLockRows() {
+changePasscodeRow.setVisibility(
+prefs.getInt("lockMode", 0) == 1 ? View.VISIBLE : View.GONE);
+}
+
+private void onLockModeSelected(final int position) {
+int current = prefs.getInt("lockMode", 0);
+if (position == current) return;
+if (position == 1) {
+promptSetPasscode(true);
+} else {
+prefs.edit().putInt("lockMode", position).apply();
+updateLockRows();
+popup(position == 0 ? "設定ロックをなしにしました。"
+: "九九で外れる設定ロックにしました。次に開いたときから有効です。");
+}
+}
+
+private void promptSetPasscode(final boolean fromModeChange) {
+final EditText input = new EditText(this);
+input.setInputType(InputType.TYPE_CLASS_NUMBER
+| InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+input.setHint("4桁の数字");
+new AlertDialog.Builder(this)
+.setTitle("パスコードを設定")
+.setView(input)
+.setPositiveButton("OK", new DialogInterface.OnClickListener() {
+@Override public void onClick(DialogInterface dialog, int which) {
+final String first = input.getText().toString().trim();
+if (first.length() != 4) {
+popup("パスコードは4桁の数字で入力してください。");
+revertLockSpinner(fromModeChange);
+return;
+}
+final EditText confirm = new EditText(MainActivity.this);
+confirm.setInputType(InputType.TYPE_CLASS_NUMBER
+| InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+confirm.setHint("もう一度入力");
+new AlertDialog.Builder(MainActivity.this)
+.setTitle("パスコードの確認")
+.setView(confirm)
+.setPositiveButton("OK", new DialogInterface.OnClickListener() {
+@Override public void onClick(DialogInterface d2, int w2) {
+if (!first.equals(confirm.getText().toString().trim())) {
+popup("パスコードが一致しませんでした。");
+revertLockSpinner(fromModeChange);
+return;
+}
+prefs.edit()
+.putInt("lockMode", 1)
+.putString("passcodeHash", hashPasscode(first))
+.apply();
+updateLockRows();
+popup("パスコードを設定しました。次に開いたときから有効です。");
+}
+})
+.setNegativeButton("キャンセル", new DialogInterface.OnClickListener() {
+@Override public void onClick(DialogInterface d2, int w2) {
+revertLockSpinner(fromModeChange);
+}
+})
+.show();
+}
+})
+.setNegativeButton("キャンセル", new DialogInterface.OnClickListener() {
+@Override public void onClick(DialogInterface dialog, int which) {
+revertLockSpinner(fromModeChange);
+}
+})
+.show();
+}
+
+private void revertLockSpinner(boolean fromModeChange) {
+if (!fromModeChange) return;
+initializing = true;
+lockSpinner.setSelection(prefs.getInt("lockMode", 0));
+initializing = false;
+}
+
+private String hashPasscode(String passcode) {
+try {
+MessageDigest md = MessageDigest.getInstance("SHA-256");
+byte[] digest = md.digest(("scootback:" + passcode).getBytes("UTF-8"));
+StringBuilder sb = new StringBuilder();
+for (byte b : digest) sb.append(String.format(Locale.US, "%02x", b));
+return sb.toString();
+} catch (Exception e) {
+return "";
+}
 }
 
 private String sensorInventory() {
