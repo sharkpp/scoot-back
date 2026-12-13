@@ -1,15 +1,16 @@
 package net.sharkpp.android.faceguard;
 
 import android.Manifest;
-import android.app.AppOpsManager;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.AppOpsManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Color;
 import android.hardware.Sensor;
 import android.hardware.SensorManager;
 import android.net.Uri;
@@ -20,11 +21,17 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -33,16 +40,33 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.Locale;
 
 public class MainActivity extends Activity {
 
+private static final int COLOR_BAR = 0xFF0B4F5C;
+private static final int COLOR_SECTION = 0xFF0B6E7E;
+private static final int COLOR_SUB = 0xFF666666;
+private static final int COLOR_DIVIDER = 0xFFE0E0E0;
+
 private SharedPreferences prefs;
-private TextView liveView;
-private TextView settingsView;
+private TextView statusView;
+private TextView distanceView;
+private TextView detailView;
+private Button startStopButton;
+private TextView permCameraView;
+private TextView permNotifView;
+private TextView permOverlayView;
+private TextView permUsageView;
+private TextView batteryView;
+private TextView targetAppsSubView;
+private LinearLayout debugContainer;
+private TextView logView;
 private EditText calibDistInput;
+private boolean initializing = true;
+
 private final Handler handler = new Handler(Looper.getMainLooper());
 private final Runnable poll = new Runnable() {
 @Override public void run() {
@@ -60,149 +84,290 @@ prefs = getSharedPreferences(GuardService.PREFS, MODE_PRIVATE);
 
 LinearLayout root = new LinearLayout(this);
 root.setOrientation(LinearLayout.VERTICAL);
-int pad = 40;
-root.setPadding(pad, pad, pad, pad);
+root.setBackgroundColor(Color.WHITE);
 
-TextView title = new TextView(this);
-title.setText("近すぎガード v0.2.2");
-title.setTextSize(24);
-root.addView(title);
+// App bar
+TextView bar = new TextView(this);
+bar.setText("近すぎガード");
+bar.setTextColor(Color.WHITE);
+bar.setTextSize(20);
+bar.setBackgroundColor(COLOR_BAR);
+bar.setPadding(dp(16), dp(14), dp(16), dp(14));
+root.addView(bar);
 
-TextView desc = new TextView(this);
-desc.setText("前面カメラの顔の大きさ（両目の間隔）から距離を推定し、"
-+ "近すぎると警告バナー／黒画面オーバーレイを出します。"
-+ "画像は保存も送信もされません。近接センサーは極端に近い場合の補助です。");
-root.addView(desc);
+LinearLayout content = new LinearLayout(this);
+content.setOrientation(LinearLayout.VERTICAL);
 
-liveView = new TextView(this);
-liveView.setTextSize(16);
-liveView.setPadding(0, 30, 0, 10);
-root.addView(liveView);
+// ---- 状態 ----
+content.addView(sectionHeader("状態"));
+statusView = new TextView(this);
+statusView.setTextSize(18);
+statusView.setPadding(dp(16), dp(8), dp(16), 0);
+content.addView(statusView);
+distanceView = new TextView(this);
+distanceView.setTextSize(16);
+distanceView.setTextColor(COLOR_SUB);
+distanceView.setPadding(dp(16), dp(2), dp(16), dp(8));
+content.addView(distanceView);
 
-settingsView = new TextView(this);
-settingsView.setTextSize(16);
-root.addView(settingsView);
-
-root.addView(button("権限を許可する（カメラ／通知／オーバーレイ）", new View.OnClickListener() {
+startStopButton = new Button(this);
+startStopButton.setAllCaps(false);
+startStopButton.setTextSize(17);
+startStopButton.setTextColor(Color.WHITE);
+startStopButton.setBackgroundColor(COLOR_SECTION);
+LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+btnLp.setMargins(dp(16), dp(8), dp(16), dp(16));
+startStopButton.setLayoutParams(btnLp);
+startStopButton.setOnClickListener(new View.OnClickListener() {
 @Override public void onClick(View v) {
-requestPermissionsFlow();
-}
-}));
-
-root.addView(button("監視を開始", new View.OnClickListener() {
-@Override public void onClick(View v) {
+if (GuardService.running) {
+stopService(new Intent(MainActivity.this, GuardService.class));
+} else {
 startGuard();
 }
-}));
-root.addView(button("監視を停止", new View.OnClickListener() {
-@Override public void onClick(View v) {
-stopService(new Intent(MainActivity.this, GuardService.class));
-popup("監視を停止しました。");
 }
-}));
+});
+content.addView(startStopButton);
 
-root.addView(button("対象アプリを選ぶ（そのアプリの使用中だけ監視）", new View.OnClickListener() {
+// ---- 権限 ----
+content.addView(sectionHeader("権限（タップで許可画面へ）"));
+permCameraView = statusMark();
+content.addView(clickableRow("カメラ", "顔との距離の推定に使用", permCameraView,
+new View.OnClickListener() {
 @Override public void onClick(View v) {
-pickTargetApps();
+requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
 }
 }));
-root.addView(button("監視範囲を変える（選んだアプリだけ／すべてのアプリ）", new View.OnClickListener() {
+permNotifView = statusMark();
+content.addView(clickableRow("通知", "監視中であることの表示に使用", permNotifView,
+new View.OnClickListener() {
 @Override public void onClick(View v) {
-boolean on = !prefs.getBoolean("targetOnly", true);
-prefs.edit().putBoolean("targetOnly", on).apply();
-updateSettings();
-popup(on ? "選んだアプリの使用中だけ監視します。" : "すべてのアプリで監視します。");
+if (Build.VERSION.SDK_INT >= 33) {
+requestPermissions(
+new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);
+}
 }
 }));
-root.addView(button("使用状況アクセスを許可する（前面アプリ判定に必要）", new View.OnClickListener() {
+permOverlayView = statusMark();
+content.addView(clickableRow("他のアプリの上に重ねて表示", "警告バナー／黒画面の表示に使用",
+permOverlayView, new View.OnClickListener() {
+@Override public void onClick(View v) {
+requestOverlayPermission();
+}
+}));
+permUsageView = statusMark();
+content.addView(clickableRow("使用状況アクセス", "対象アプリが前面かどうかの判定に使用",
+permUsageView, new View.OnClickListener() {
 @Override public void onClick(View v) {
 requestUsageAccess();
 }
 }));
 
-TextView calibLabel = new TextView(this);
-calibLabel.setText("\n校正: 監視中に、基準にしたい距離で顔を向けてボタンを押してください。");
-root.addView(calibLabel);
-calibDistInput = new EditText(this);
-calibDistInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-calibDistInput.setText(String.valueOf((int) prefs.getFloat("calibDistCm", 30f)));
-calibDistInput.setHint("校正時の距離(cm)");
-root.addView(calibDistInput);
-root.addView(button("この距離で校正する", new View.OnClickListener() {
+// ---- 監視対象 ----
+content.addView(sectionHeader("監視対象"));
+Spinner scopeSpinner = spinner(new String[]{"選んだアプリだけ", "すべてのアプリ"},
+prefs.getBoolean("targetOnly", true)? 0: 1,
+new AdapterView.OnItemSelectedListener() {
+@Override public void onItemSelected(AdapterView<?> parent, View view,
+int position, long id) {
+if (initializing) return;
+prefs.edit().putBoolean("targetOnly", position == 0).apply();
+}
+@Override public void onNothingSelected(AdapterView<?> parent) {
+}
+});
+content.addView(controlRow("監視範囲", "選んだアプリの使用中だけカメラを動かす", scopeSpinner));
+
+targetAppsSubView = new TextView(this);
+targetAppsSubView.setTextColor(COLOR_SUB);
+targetAppsSubView.setTextSize(13);
+LinearLayout targetRow = new LinearLayout(this);
+targetRow.setOrientation(LinearLayout.VERTICAL);
+targetRow.setPadding(dp(16), dp(10), dp(16), dp(10));
+TextView targetTitle = new TextView(this);
+targetTitle.setText("対象アプリ");
+targetTitle.setTextSize(16);
+targetRow.addView(targetTitle);
+targetRow.addView(targetAppsSubView);
+targetRow.setClickable(true);
+targetRow.setOnClickListener(new View.OnClickListener() {
 @Override public void onClick(View v) {
-calibrate();
+pickTargetApps();
+}
+});
+content.addView(targetRow);
+content.addView(divider());
+
+// ---- 警告設定 ----
+content.addView(sectionHeader("警告設定"));
+final float[] distOptions = {15f, 20f, 25f, 30f, 35f, 40f};
+String[] distLabels = new String[distOptions.length];
+int distIndex = 2;
+for (int i = 0; i < distOptions.length; i++) {
+distLabels[i] = String.format(Locale.JAPAN, "%.0f cm", distOptions[i]);
+if (distOptions[i] == prefs.getFloat("thresholdCm", 25f)) distIndex = i;
+}
+Spinner distSpinner = spinner(distLabels, distIndex,
+new AdapterView.OnItemSelectedListener() {
+@Override public void onItemSelected(AdapterView<?> parent, View view,
+int position, long id) {
+if (initializing) return;
+prefs.edit().putFloat("thresholdCm", distOptions[position]).apply();
+}
+@Override public void onNothingSelected(AdapterView<?> parent) {
+}
+});
+content.addView(controlRow("警告距離", "この距離より近づくと警告する", distSpinner));
+
+Spinner modeSpinner = spinner(
+new String[]{"バナーのみ", "黒画面のみ", "バナー → 黒画面"},
+prefs.getInt("mode", 2),
+new AdapterView.OnItemSelectedListener() {
+@Override public void onItemSelected(AdapterView<?> parent, View view,
+int position, long id) {
+if (initializing) return;
+prefs.edit().putInt("mode", position).apply();
+}
+@Override public void onNothingSelected(AdapterView<?> parent) {
+}
+});
+content.addView(controlRow("警告方式", "段階表示では3秒後に黒画面になる", modeSpinner));
+
+content.addView(switchRow("近接センサー補助", "極端に近い場合に近接センサーでも判定する",
+prefs.getBoolean("proximityAssist", true),
+new Switch.OnCheckedChangeListener() {
+@Override public void onCheckedChanged(android.widget.CompoundButton b,
+boolean checked) {
+prefs.edit().putBoolean("proximityAssist", checked).apply();
+}
+}));
+content.addView(switchRow("警告時の振動", "近すぎを検出したときに振動する",
+prefs.getBoolean("vibrate", true),
+new Switch.OnCheckedChangeListener() {
+@Override public void onCheckedChanged(android.widget.CompoundButton b,
+boolean checked) {
+prefs.edit().putBoolean("vibrate", checked).apply();
 }
 }));
 
-root.addView(button("警告距離を変える（現在値±）", new View.OnClickListener() {
+// ---- 校正 ----
+content.addView(sectionHeader("校正"));
+LinearLayout calibRow = new LinearLayout(this);
+calibRow.setOrientation(LinearLayout.HORIZONTAL);
+calibRow.setGravity(Gravity.CENTER_VERTICAL);
+calibRow.setPadding(dp(16), dp(8), dp(16), dp(8));
+LinearLayout calibTexts = new LinearLayout(this);
+calibTexts.setOrientation(LinearLayout.VERTICAL);
+TextView calibTitle = new TextView(this);
+calibTitle.setText("基準距離で校正");
+calibTitle.setTextSize(16);
+calibTexts.addView(calibTitle);
+TextView calibSub = new TextView(this);
+calibSub.setText("監視中に、入力した距離で顔を向けて押す");
+calibSub.setTextColor(COLOR_SUB);
+calibSub.setTextSize(13);
+calibTexts.addView(calibSub);
+calibRow.addView(calibTexts, new LinearLayout.LayoutParams(
+0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+calibDistInput = new EditText(this);
+calibDistInput.setInputType(
+InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+calibDistInput.setText(String.valueOf((int) prefs.getFloat("calibDistCm", 30f)));
+calibDistInput.setHint("cm");
+calibRow.addView(calibDistInput, new LinearLayout.LayoutParams(
+dp(70), ViewGroup.LayoutParams.WRAP_CONTENT));
+Button calibButton = new Button(this);
+calibButton.setText("校正");
+calibButton.setAllCaps(false);
+calibButton.setOnClickListener(new View.OnClickListener() {
 @Override public void onClick(View v) {
-cycleThreshold();
+calibrate();
 }
-}));
-root.addView(button("警告方式を変える（バナー／黒画面／段階）", new View.OnClickListener() {
-@Override public void onClick(View v) {
-int mode = (prefs.getInt("mode", 2) + 1) % 3;
-prefs.edit().putInt("mode", mode).apply();
-updateSettings();
-popup("警告方式: " + modeName(mode));
-}
-}));
-root.addView(button("近接センサー補助 ON/OFF", new View.OnClickListener() {
-@Override public void onClick(View v) {
-boolean on =!prefs.getBoolean("proximityAssist", true);
-prefs.edit().putBoolean("proximityAssist", on).apply();
-updateSettings();
-popup("近接センサー補助: " + (on? "ON": "OFF"));
-}
-}));
-root.addView(button("警告時の振動 ON/OFF", new View.OnClickListener() {
-@Override public void onClick(View v) {
-boolean on =!prefs.getBoolean("vibrate", true);
-prefs.edit().putBoolean("vibrate", on).apply();
-updateSettings();
-popup("振動: " + (on? "ON": "OFF"));
-}
-}));
-root.addView(button("電池の最適化から除外する（任意）", new View.OnClickListener() {
+});
+calibRow.addView(calibButton);
+content.addView(calibRow);
+content.addView(divider());
+
+// ---- その他 ----
+content.addView(sectionHeader("その他"));
+batteryView = statusMark();
+content.addView(clickableRow("電池の最適化から除外", "監視が止まりにくくなる（任意）",
+batteryView, new View.OnClickListener() {
 @Override public void onClick(View v) {
 requestBatteryExemption();
 }
 }));
+content.addView(switchRow("デバッグモード", "センサー一覧・診断ログ・詳細値を表示する",
+prefs.getBoolean("debugMode", false),
+new Switch.OnCheckedChangeListener() {
+@Override public void onCheckedChanged(android.widget.CompoundButton b,
+boolean checked) {
+prefs.edit().putBoolean("debugMode", checked).apply();
+updateDebugVisibility();
+}
+}));
 
+// ---- デバッグ ----
+debugContainer = new LinearLayout(this);
+debugContainer.setOrientation(LinearLayout.VERTICAL);
+debugContainer.addView(sectionHeader("デバッグ"));
+detailView = new TextView(this);
+detailView.setTextSize(14);
+detailView.setPadding(dp(16), dp(8), dp(16), dp(8));
+debugContainer.addView(detailView);
 TextView sensorTitle = new TextView(this);
-sensorTitle.setText("\n--- この端末のセンサー一覧 ---");
-sensorTitle.setTextSize(18);
-root.addView(sensorTitle);
+sensorTitle.setText("センサー一覧");
+sensorTitle.setTextSize(16);
+sensorTitle.setPadding(dp(16), dp(8), dp(16), 0);
+debugContainer.addView(sensorTitle);
 TextView sensors = new TextView(this);
 sensors.setText(sensorInventory());
 sensors.setTextIsSelectable(true);
-root.addView(sensors);
-
+sensors.setTextSize(12);
+sensors.setPadding(dp(16), dp(4), dp(16), dp(8));
+debugContainer.addView(sensors);
 TextView logTitle = new TextView(this);
-logTitle.setText("\n--- 診断ログ（長押しでコピー可）---");
-logTitle.setTextSize(18);
-root.addView(logTitle);
-final TextView logView = new TextView(this);
-logView.setText(DiagLog.readTail(6000));
+logTitle.setText("診断ログ（長押しでコピー可）");
+logTitle.setTextSize(16);
+logTitle.setPadding(dp(16), dp(8), dp(16), 0);
+debugContainer.addView(logTitle);
+logView = new TextView(this);
 logView.setTextIsSelectable(true);
 logView.setTextSize(12);
-root.addView(logView);
-root.addView(button("診断ログを更新", new View.OnClickListener() {
+logView.setPadding(dp(16), dp(4), dp(16), dp(8));
+debugContainer.addView(logView);
+Button logRefresh = new Button(this);
+logRefresh.setText("診断ログを更新");
+logRefresh.setAllCaps(false);
+logRefresh.setOnClickListener(new View.OnClickListener() {
 @Override public void onClick(View v) {
 logView.setText(DiagLog.readTail(6000));
 }
-}));
-root.addView(button("診断ログを消す", new View.OnClickListener() {
+});
+debugContainer.addView(logRefresh);
+Button logClear = new Button(this);
+logClear.setText("診断ログを消す");
+logClear.setAllCaps(false);
+logClear.setOnClickListener(new View.OnClickListener() {
 @Override public void onClick(View v) {
 DiagLog.clear();
 logView.setText("(ログなし)");
 }
-}));
+});
+debugContainer.addView(logClear);
+content.addView(debugContainer);
 
 ScrollView scroll = new ScrollView(this);
-scroll.addView(root);
-setContentView(scroll);
-updateSettings();
+scroll.addView(content);
+root.addView(scroll, new LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+setContentView(root);
+
+initializing = false;
+updateTargetAppsSub();
+updateDebugVisibility();
+updateLive();
 }
 
 @Override
@@ -217,12 +382,100 @@ handler.removeCallbacks(poll);
 super.onPause();
 }
 
-private Button button(String text, View.OnClickListener listener) {
-Button b = new Button(this);
-b.setText(text);
-b.setAllCaps(false);
-b.setOnClickListener(listener);
-return b;
+// ---------- UI helpers ----------
+
+private int dp(int value) {
+return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+}
+
+private TextView sectionHeader(String text) {
+TextView tv = new TextView(this);
+tv.setText(text);
+tv.setTextColor(COLOR_SECTION);
+tv.setTextSize(15);
+tv.setPadding(dp(16), dp(18), dp(16), dp(6));
+return tv;
+}
+
+private View divider() {
+View v = new View(this);
+v.setBackgroundColor(COLOR_DIVIDER);
+v.setLayoutParams(new LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, 1));
+return v;
+}
+
+private TextView statusMark() {
+TextView tv = new TextView(this);
+tv.setTextSize(18);
+tv.setPadding(dp(8), 0, 0, 0);
+return tv;
+}
+
+private LinearLayout rowBase(String title, String subtitle) {
+LinearLayout row = new LinearLayout(this);
+row.setOrientation(LinearLayout.HORIZONTAL);
+row.setGravity(Gravity.CENTER_VERTICAL);
+row.setPadding(dp(16), dp(10), dp(16), dp(10));
+LinearLayout texts = new LinearLayout(this);
+texts.setOrientation(LinearLayout.VERTICAL);
+TextView t = new TextView(this);
+t.setText(title);
+t.setTextSize(16);
+texts.addView(t);
+if (subtitle!= null) {
+TextView st = new TextView(this);
+st.setText(subtitle);
+st.setTextColor(COLOR_SUB);
+st.setTextSize(13);
+texts.addView(st);
+}
+row.addView(texts, new LinearLayout.LayoutParams(
+0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+return row;
+}
+
+private View clickableRow(String title, String subtitle, View right,
+View.OnClickListener listener) {
+LinearLayout wrap = new LinearLayout(this);
+wrap.setOrientation(LinearLayout.VERTICAL);
+LinearLayout row = rowBase(title, subtitle);
+row.addView(right);
+row.setClickable(true);
+row.setOnClickListener(listener);
+wrap.addView(row);
+wrap.addView(divider());
+return wrap;
+}
+
+private View controlRow(String title, String subtitle, View control) {
+LinearLayout wrap = new LinearLayout(this);
+wrap.setOrientation(LinearLayout.VERTICAL);
+LinearLayout row = rowBase(title, subtitle);
+row.addView(control);
+wrap.addView(row);
+wrap.addView(divider());
+return wrap;
+}
+
+private View switchRow(String title, String subtitle, boolean checked,
+Switch.OnCheckedChangeListener listener) {
+Switch sw = new Switch(this);
+sw.setChecked(checked);
+sw.setOnCheckedChangeListener(listener);
+return controlRow(title, subtitle, sw);
+}
+
+private Spinner spinner(String[] items, int selection,
+AdapterView.OnItemSelectedListener listener) {
+Spinner sp = new Spinner(this);
+ArrayAdapter<String> adapter = new ArrayAdapter<String>(
+this, android.R.layout.simple_spinner_item, items);
+adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+sp.setAdapter(adapter);
+sp.setSelection(selection);
+sp.setOnItemSelectedListener(listener);
+return sp;
 }
 
 private void popup(String message) {
@@ -232,60 +485,94 @@ new AlertDialog.Builder(this)
 .show();
 }
 
-private String modeName(int mode) {
-if (mode == 0) return "警告バナーのみ";
-if (mode == 1) return "黒画面のみ";
-return "バナー→3秒後に黒画面";
-}
-
-private void updateSettings() {
-Set<String> targets = prefs.getStringSet("targetPackages", null);
-settingsView.setText(String.format(Locale.JAPAN,
-"監視範囲: %s（対象 %d アプリ）\n警告距離: %.0f cm 未満\n警告方式: %s\n近接補助: %s / 振動: %s\n校正値: ratio=%.3f @ %.0f cm",
-prefs.getBoolean("targetOnly", true) ? "選んだアプリだけ" : "すべてのアプリ",
-targets == null ? 0 : targets.size(),
-prefs.getFloat("thresholdCm", 25f),
-modeName(prefs.getInt("mode", 2)),
-prefs.getBoolean("proximityAssist", true)? "ON": "OFF",
-prefs.getBoolean("vibrate", true)? "ON": "OFF",
-prefs.getFloat("calibRatio", 0.15f),
-prefs.getFloat("calibDistCm", 30f)));
-}
+// ---------- state display ----------
 
 private void updateLive() {
-String est = GuardService.estimatedCm > 0
-? String.format(Locale.JAPAN, "%.0f cm", GuardService.estimatedCm): "—";
-liveView.setText(String.format(Locale.JAPAN,
-"状態: %s%s\n前面アプリ: %s\n推定距離: %s（顔信頼度 %.2f, ratio %.3f）\n近接: %s / 照度: %s",
-GuardService.status,
-GuardService.tooClose ? "【近すぎ】" : "",
-GuardService.foregroundPackage.isEmpty() ? "—" : GuardService.foregroundPackage,
-est,
+statusView.setText(GuardService.status
++ (GuardService.tooClose? "": ""));
+distanceView.setText(GuardService.estimatedCm > 0
+? String.format(Locale.JAPAN, "推定距離: %.0f cm", GuardService.estimatedCm)
+: "推定距離: —");
+startStopButton.setText(GuardService.running? "監視を停止": "監視を開始");
+
+permCameraView.setText(checkSelfPermission(Manifest.permission.CAMERA)
+== PackageManager.PERMISSION_GRANTED? "✅": "❌");
+permNotifView.setText(Build.VERSION.SDK_INT < 33
+|| checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+== PackageManager.PERMISSION_GRANTED? "✅": "❌");
+permOverlayView.setText(Settings.canDrawOverlays(this)? "✅": "❌");
+permUsageView.setText(hasUsageAccess()? "✅": "❌");
+PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+batteryView.setText(pm!= null
+&& pm.isIgnoringBatteryOptimizations(getPackageName())? "✅": "—");
+
+if (debugContainer.getVisibility() == View.VISIBLE) {
+detailView.setText(String.format(Locale.JAPAN,
+"前面アプリ: %s\n顔信頼度: %.2f / ratio: %.3f\n近接: %s / 照度: %s\n"
++ "校正値: ratio=%.3f @ %.0f cm / 警告距離: %.0f cm",
+GuardService.foregroundPackage.isEmpty()
+? "—": GuardService.foregroundPackage,
 GuardService.faceConfidence,
 GuardService.currentRatio,
 GuardService.proximityCm >= 0
-? String.format(Locale.JAPAN, "%.1f cm", GuardService.proximityCm): "—",
+? String.format(Locale.JAPAN, "%.1f cm",
+GuardService.proximityCm): "—",
 GuardService.lightLux >= 0
-? String.format(Locale.JAPAN, "%.0f lux", GuardService.lightLux): "—"));
+? String.format(Locale.JAPAN, "%.0f lux",
+GuardService.lightLux): "—",
+prefs.getFloat("calibRatio", 0.15f),
+prefs.getFloat("calibDistCm", 30f),
+prefs.getFloat("thresholdCm", 25f)));
+}
 }
 
-private void requestPermissionsFlow() {
-boolean cameraOk = checkSelfPermission(Manifest.permission.CAMERA)
-== PackageManager.PERMISSION_GRANTED;
-boolean notifOk = Build.VERSION.SDK_INT < 33
-|| checkSelfPermission("android.permission.POST_NOTIFICATIONS")
-== PackageManager.PERMISSION_GRANTED;
-if (!cameraOk ||!notifOk) {
-if (Build.VERSION.SDK_INT >= 33) {
-requestPermissions(new String[]{
-Manifest.permission.CAMERA,
-"android.permission.POST_NOTIFICATIONS"}, 1);
-} else {
-requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
-}
+private void updateTargetAppsSub() {
+Set<String> targets = prefs.getStringSet("targetPackages", null);
+if (targets == null || targets.isEmpty()) {
+targetAppsSubView.setText("未選択（タップして選ぶ）");
 return;
 }
-if (Build.VERSION.SDK_INT >= 23 &&!Settings.canDrawOverlays(this)) {
+PackageManager pm = getPackageManager();
+List<String> names = new ArrayList<String>();
+for (String pkg: targets) {
+names.add(appLabel(pm, pkg));
+}
+Collections.sort(names);
+StringBuilder sb = new StringBuilder();
+sb.append(targets.size()).append(" アプリ: ");
+for (int i = 0; i < names.size() && i < 5; i++) {
+if (i > 0) sb.append("、");
+sb.append(names.get(i));
+}
+if (names.size() > 5) sb.append(" ほか");
+targetAppsSubView.setText(sb.toString());
+}
+
+private void updateDebugVisibility() {
+boolean debug = prefs.getBoolean("debugMode", false);
+debugContainer.setVisibility(debug? View.VISIBLE: View.GONE);
+if (debug) logView.setText(DiagLog.readTail(6000));
+}
+
+/** App label, falling back to the package id when the label is empty. */
+private String appLabel(PackageManager pm, String pkg) {
+try {
+CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
+if (label!= null && label.toString().trim().length() > 0) {
+return label.toString().trim();
+}
+} catch (Exception ignored) {
+}
+return pkg;
+}
+
+// ---------- actions ----------
+
+private void requestOverlayPermission() {
+if (Settings.canDrawOverlays(this)) {
+popup("オーバーレイ権限は許可済みです。");
+return;
+}
 popup("次に開く画面で「他のアプリの上に重ねて表示」を許可してください。\n\n"
 + "「アプリはアクセスを拒否されました」と出る場合は、サイドロードしたアプリへの"
 + "「制限付き設定」によるブロックです。その場合は:\n"
@@ -293,12 +580,8 @@ popup("次に開く画面で「他のアプリの上に重ねて表示」を許�
 + "2. 右上の「︙」→「制限付き設定を許可」を選ぶ（認証あり）\n"
 + "3. もう一度この画面に戻って許可をONにする\n"
 + "の順で解除できます。");
-Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-Uri.parse("package:" + getPackageName()));
-startActivity(i);
-return;
-}
-popup("必要な権限はそろっています。");
+startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+Uri.parse("package:" + getPackageName())));
 }
 
 private void startGuard() {
@@ -307,16 +590,14 @@ if (checkSelfPermission(Manifest.permission.CAMERA)
 popup("先にカメラ権限を許可してください。");
 return;
 }
-if (Build.VERSION.SDK_INT >= 23 &&!Settings.canDrawOverlays(this)) {
-popup("先にオーバーレイ権限（他のアプリの上に重ねて表示）を許可してください。\n\n"
-+ "「アプリはアクセスを拒否されました」と出る場合は、設定 → アプリ → 近すぎガード → "
-+ "右上の「︙」→「制限付き設定を許可」を先に実行してください。");
+if (!Settings.canDrawOverlays(this)) {
+popup("先にオーバーレイ権限（他のアプリの上に重ねて表示）を許可してください。");
 return;
 }
 if (prefs.getBoolean("targetOnly", true)) {
 Set<String> targets = prefs.getStringSet("targetPackages", null);
 if (targets == null || targets.isEmpty()) {
-popup("先に「対象アプリを選ぶ」で、監視するアプリを選んでください。");
+popup("先に対象アプリを選んでください。");
 return;
 }
 if (!hasUsageAccess()) {
@@ -327,8 +608,6 @@ return;
 Intent i = new Intent(this, GuardService.class);
 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
 else startService(i);
-popup("監視を開始しました。対象アプリを使っている間だけ前面カメラで距離を見ます。"
-+ "カメラ使用中インジケーターが表示されます。");
 }
 
 private void calibrate() {
@@ -352,29 +631,9 @@ prefs.edit()
 .putFloat("calibRatio", ratio)
 .putFloat("calibDistCm", dist)
 .apply();
-updateSettings();
 popup(String.format(Locale.JAPAN,
 "校正しました。\n距離 %.0f cm で ratio=%.3f\n以後この値を基準に距離を推定します。",
 dist, ratio));
-}
-
-private void cycleThreshold() {
-final float[] options = {15f, 20f, 25f, 30f, 35f, 40f};
-String[] labels = new String[options.length];
-for (int i = 0; i < options.length; i++) {
-labels[i] = String.format(Locale.JAPAN, "%.0f cm 未満で警告", options[i]);
-}
-new AlertDialog.Builder(this)
-.setTitle("警告距離")
-.setItems(labels, new DialogInterface.OnClickListener() {
-@Override public void onClick(DialogInterface dialog, int which) {
-prefs.edit().putFloat("thresholdCm", options[which]).apply();
-updateSettings();
-popup("警告距離: " + labels[which]);
-}
-})
-.setNegativeButton("キャンセル", null)
-.show();
 }
 
 private void requestBatteryExemption() {
@@ -384,14 +643,12 @@ if (pm!= null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
 popup("すでに電池の最適化から除外されています。");
 return;
 }
-Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-Uri.parse("package:" + getPackageName()));
-startActivity(i);
+startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+Uri.parse("package:" + getPackageName())));
 } catch (Exception e) {
 popup("設定画面を開けませんでした: " + e.getMessage());
 }
 }
-
 
 private boolean hasUsageAccess() {
 try {
@@ -424,11 +681,14 @@ PackageManager pm = getPackageManager();
 Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
 List<ResolveInfo> infos = pm.queryIntentActivities(query, 0);
 Map<String, String> byPackage = new LinkedHashMap<String, String>();
-for (ResolveInfo info : infos) {
+for (ResolveInfo info: infos) {
 String pkg = info.activityInfo.packageName;
 if (pkg.equals(getPackageName())) continue;
 if (!byPackage.containsKey(pkg)) {
-byPackage.put(pkg, info.loadLabel(pm).toString());
+CharSequence label = info.loadLabel(pm);
+String name = label == null? "": label.toString().trim();
+// Empty label -> show the package id instead.
+byPackage.put(pkg, name.length() > 0? name: pkg);
 }
 }
 final List<String> packages = new ArrayList<String>(byPackage.keySet());
@@ -441,13 +701,17 @@ String[] labels = new String[packages.size()];
 final boolean[] checked = new boolean[packages.size()];
 Set<String> current = prefs.getStringSet("targetPackages", null);
 for (int i = 0; i < packages.size(); i++) {
-labels[i] = byPackage.get(packages.get(i));
-checked[i] = current != null && current.contains(packages.get(i));
+String pkg = packages.get(i);
+String name = byPackage.get(pkg);
+labels[i] = name.equals(pkg)? pkg: name + "\n" + pkg;
+checked[i] = current!= null && current.contains(pkg);
 }
 new AlertDialog.Builder(this)
 .setTitle("監視するアプリを選ぶ")
-.setMultiChoiceItems(labels, checked, new DialogInterface.OnMultiChoiceClickListener() {
-@Override public void onClick(DialogInterface dialog, int which, boolean isChecked) {
+.setMultiChoiceItems(labels, checked,
+new DialogInterface.OnMultiChoiceClickListener() {
+@Override public void onClick(DialogInterface dialog, int which,
+boolean isChecked) {
 checked[which] = isChecked;
 }
 })
@@ -458,9 +722,10 @@ for (int i = 0; i < packages.size(); i++) {
 if (checked[i]) selected.add(packages.get(i));
 }
 prefs.edit().putStringSet("targetPackages", selected).apply();
-updateSettings();
+updateTargetAppsSub();
 popup("対象アプリを " + selected.size() + " 件選びました。"
-+ (selected.isEmpty() ? "\n未選択だと監視は始まりません。" : ""));
++ (selected.isEmpty()
+? "\n未選択だと監視は始まりません。": ""));
 }
 })
 .setNegativeButton("キャンセル", null)
