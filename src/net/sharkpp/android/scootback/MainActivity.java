@@ -60,6 +60,9 @@ private TextView permCameraView;
 private TextView permNotifView;
 private TextView permOverlayView;
 private TextView permUsageView;
+private LinearLayout permRowsContainer;
+private View permSummaryRow;
+private boolean permExpanded = false;
 private TextView batteryView;
 private TextView targetAppsSubView;
 private LinearLayout debugContainer;
@@ -131,16 +134,28 @@ startGuard();
 content.addView(startStopButton);
 
 // ---- 権限 ----
-content.addView(sectionHeader("権限（タップで許可画面へ）"));
+content.addView(sectionHeader("権限"));
+TextView permSummaryMark = statusMark();
+permSummaryMark.setText("✅");
+permSummaryRow = clickableRow("権限", "すべて許可済み（タップで詳細）", permSummaryMark,
+new View.OnClickListener() {
+@Override public void onClick(View v) {
+permExpanded = !permExpanded;
+}
+});
+content.addView(permSummaryRow);
+permRowsContainer = new LinearLayout(this);
+permRowsContainer.setOrientation(LinearLayout.VERTICAL);
+content.addView(permRowsContainer);
 permCameraView = statusMark();
-content.addView(clickableRow("カメラ", "顔との距離の推定に使用", permCameraView,
+permRowsContainer.addView(clickableRow("カメラ", "顔との距離の推定に使用", permCameraView,
 new View.OnClickListener() {
 @Override public void onClick(View v) {
 requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
 }
 }));
 permNotifView = statusMark();
-content.addView(clickableRow("通知", "監視中であることの表示に使用", permNotifView,
+permRowsContainer.addView(clickableRow("通知", "監視中であることの表示に使用", permNotifView,
 new View.OnClickListener() {
 @Override public void onClick(View v) {
 if (Build.VERSION.SDK_INT >= 33) {
@@ -150,14 +165,14 @@ new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);
 }
 }));
 permOverlayView = statusMark();
-content.addView(clickableRow("他のアプリの上に重ねて表示", "警告バナー／黒画面の表示に使用",
+permRowsContainer.addView(clickableRow("他のアプリの上に重ねて表示", "警告バナー／黒画面の表示に使用",
 permOverlayView, new View.OnClickListener() {
 @Override public void onClick(View v) {
 requestOverlayPermission();
 }
 }));
 permUsageView = statusMark();
-content.addView(clickableRow("使用状況アクセス", "対象アプリが前面かどうかの判定に使用",
+permRowsContainer.addView(clickableRow("使用状況アクセス", "対象アプリが前面かどうかの判定に使用",
 permUsageView, new View.OnClickListener() {
 @Override public void onClick(View v) {
 requestUsageAccess();
@@ -502,6 +517,14 @@ permNotifView.setText(Build.VERSION.SDK_INT < 33
 == PackageManager.PERMISSION_GRANTED? "✅": "❌");
 permOverlayView.setText(Settings.canDrawOverlays(this)? "✅": "❌");
 permUsageView.setText(hasUsageAccess()? "✅": "❌");
+boolean allPermsOk = "✅".equals(permCameraView.getText())
+&& "✅".equals(permNotifView.getText())
+&& "✅".equals(permOverlayView.getText())
+&& "✅".equals(permUsageView.getText());
+// All granted -> collapse the four rows into one summary row.
+permSummaryRow.setVisibility(allPermsOk ? View.VISIBLE : View.GONE);
+permRowsContainer.setVisibility(
+!allPermsOk || permExpanded ? View.VISIBLE : View.GONE);
 PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
 batteryView.setText(pm!= null
 && pm.isIgnoringBatteryOptimizations(getPackageName())? "✅": "—");

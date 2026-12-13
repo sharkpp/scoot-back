@@ -549,15 +549,17 @@ public class GuardService extends Service implements SensorEventListener {
         }
 
         int bmpWidth = bmp.getWidth();
-        FaceDetector detector = new FaceDetector(bmpWidth, bmp.getHeight(), 1);
-        FaceDetector.Face[] faces = new FaceDetector.Face[1];
-        int found = detector.findFaces(bmp, faces);
+        // FaceDetector only finds upright frontal faces, so when the upright
+        // pass fails, retry with the frame rotated (diagonal / sideways face).
+        // Eye distance is in pixels, so normalising by the unrotated width
+        // keeps the calibration valid at any angle.
+        float[] detection = detectFace(bmp);
         bmp.recycle();
 
         long now = System.currentTimeMillis();
-        if (found > 0 && faces[0] != null && faces[0].confidence() > 0.3f) {
-            float ratio = faces[0].eyesDistance() / bmpWidth;
-            faceConfidence = faces[0].confidence();
+        if (detection != null) {
+            float ratio = detection[0] / bmpWidth;
+            faceConfidence = detection[1];
             if (smoothedRatio == 0f) smoothedRatio = ratio;
             else smoothedRatio = smoothedRatio * 0.6f + ratio * 0.4f;
             currentRatio = smoothedRatio;
@@ -579,6 +581,40 @@ public class GuardService extends Service implements SensorEventListener {
                 evaluate();
             }
         });
+    }
+
+
+    /** Returns {eyesDistancePx, confidence} or null. Tries upright first,
+     *  then rotated frames for diagonal/sideways faces. */
+    private float[] detectFace(Bitmap bmp) {
+        float[] result = detectFaceAtAngle(bmp, 0);
+        if (result != null) return result;
+        int[] angles = {35, -35, 90, -90};
+        for (int angle : angles) {
+            Matrix m = new Matrix();
+            m.postRotate(angle);
+            Bitmap rotated = Bitmap.createBitmap(
+                    bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, false);
+            result = detectFaceAtAngle(rotated, angle);
+            if (rotated != bmp) rotated.recycle();
+            if (result != null) return result;
+        }
+        return null;
+    }
+
+    private float[] detectFaceAtAngle(Bitmap bmp, int angle) {
+        int w = bmp.getWidth();
+        if (w % 2 != 0) w -= 1;
+        if (w < 2) return null;
+        FaceDetector detector = new FaceDetector(w, bmp.getHeight(), 1);
+        FaceDetector.Face[] faces = new FaceDetector.Face[1];
+        int found = detector.findFaces(bmp, faces);
+        float minConfidence = angle == 0 ? 0.3f : 0.4f;
+        if (found > 0 && faces[0] != null
+                && faces[0].confidence() > minConfidence) {
+            return new float[]{faces[0].eyesDistance(), faces[0].confidence()};
+        }
+        return null;
     }
 
     // ---------- decision + overlay ----------
