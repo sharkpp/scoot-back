@@ -121,7 +121,18 @@ public class GuardService extends Service implements SensorEventListener {
 
     /** Camera runs only while a selected target app is in the foreground
      *  (or always, when target-only mode is off). */
+    private Boolean lastGateShould = null;
+
     private void updateMonitoringGate() {
+        try {
+            updateMonitoringGateInner();
+        } catch (Exception e) {
+            DiagLog.log("gate error: " + e);
+            status = "監視判定エラー: " + e.getMessage();
+        }
+    }
+
+    private void updateMonitoringGateInner() {
         boolean targetOnly = prefs.getBoolean("targetOnly", true);
         boolean should;
         if (!targetOnly) {
@@ -156,6 +167,11 @@ public class GuardService extends Service implements SensorEventListener {
             faceConfidence = 0f;
         }
         monitoringActive = should && cameraActive;
+        if (lastGateShould == null || lastGateShould != should) {
+            lastGateShould = should;
+            DiagLog.log("gate should=" + should + " fg=" + foregroundPackage
+                    + " cameraActive=" + cameraActive + " status=" + status);
+        }
     }
 
     private boolean hasUsageAccess() {
@@ -198,6 +214,8 @@ public class GuardService extends Service implements SensorEventListener {
     @Override
     public void onCreate() {
         super.onCreate();
+        DiagLog.init(this);
+        DiagLog.log("GuardService onCreate");
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         mainHandler = new Handler(Looper.getMainLooper());
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
@@ -211,6 +229,7 @@ public class GuardService extends Service implements SensorEventListener {
             return START_NOT_STICKY;
         }
         if (running) return START_STICKY;
+        DiagLog.log("GuardService onStartCommand");
         running = true;
         status = "起動中";
         startForegroundWithNotification();
@@ -222,7 +241,14 @@ public class GuardService extends Service implements SensorEventListener {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        DiagLog.log("GuardService onTaskRemoved");
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public void onDestroy() {
+        DiagLog.log("GuardService onDestroy");
         running = false;
         status = "停止中";
         tooClose = false;
@@ -259,14 +285,29 @@ public class GuardService extends Service implements SensorEventListener {
                 .setContentText("対象アプリの使用中だけ前面カメラで距離を見ます（画像は保存されません）")
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentIntent(openPi)
-                .addAction(new Notification.Action.Builder(null, "停止", stopPi).build())
+                .addAction(new Notification.Action.Builder(
+                        android.graphics.drawable.Icon.createWithResource(
+                                this, android.R.drawable.ic_menu_close_clear_cancel),
+                        "停止", stopPi).build())
                 .setOngoing(true)
                 .build();
-        if (Build.VERSION.SDK_INT >= 29) {
-            // FOREGROUND_SERVICE_TYPE_CAMERA = 64
-            startForeground(NOTIF_ID, n, 64);
-        } else {
-            startForeground(NOTIF_ID, n);
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                // FOREGROUND_SERVICE_TYPE_CAMERA = 64
+                startForeground(NOTIF_ID, n, 64);
+            } else {
+                startForeground(NOTIF_ID, n);
+            }
+            DiagLog.log("startForeground ok");
+        } catch (Exception e) {
+            DiagLog.log("startForeground(camera) failed: " + e);
+            try {
+                startForeground(NOTIF_ID, n);
+                DiagLog.log("startForeground fallback ok");
+            } catch (Exception e2) {
+                DiagLog.log("startForeground fallback failed: " + e2);
+                status = "フォアグラウンド開始エラー: " + e2.getMessage();
+            }
         }
     }
 
@@ -354,10 +395,12 @@ public class GuardService extends Service implements SensorEventListener {
             }, cameraHandler);
             cm.openCamera(frontId, new CameraDevice.StateCallback() {
                 @Override public void onOpened(CameraDevice camera) {
+                    DiagLog.log("camera onOpened");
                     cameraDevice = camera;
                     createSession();
                 }
                 @Override public void onDisconnected(CameraDevice camera) {
+                    DiagLog.log("camera onDisconnected");
                     status = "カメラ切断（他アプリが使用中？）";
                     camera.close();
                     cameraDevice = null;
@@ -365,6 +408,7 @@ public class GuardService extends Service implements SensorEventListener {
                     lastCameraFailAt = System.currentTimeMillis();
                 }
                 @Override public void onError(CameraDevice camera, int error) {
+                    DiagLog.log("camera onError " + error);
                     status = "カメラエラー: " + error;
                     camera.close();
                     cameraDevice = null;
@@ -412,12 +456,14 @@ public class GuardService extends Service implements SensorEventListener {
                                         CameraDevice.TEMPLATE_PREVIEW);
                                 b.addTarget(surface);
                                 session.setRepeatingRequest(b.build(), null, cameraHandler);
+                                DiagLog.log("camera session configured, streaming");
                                 status = "監視中";
                             } catch (CameraAccessException e) {
                                 status = "撮影開始エラー: " + e.getMessage();
                             }
                         }
                         @Override public void onConfigureFailed(CameraCaptureSession session) {
+                            DiagLog.log("camera onConfigureFailed");
                             status = "カメラセッション設定失敗";
                         }
                     }, cameraHandler);

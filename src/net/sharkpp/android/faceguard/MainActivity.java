@@ -54,6 +54,8 @@ handler.postDelayed(this, 500);
 @Override
 protected void onCreate(Bundle savedInstanceState) {
 super.onCreate(savedInstanceState);
+DiagLog.init(this);
+DiagLog.log("MainActivity onCreate");
 prefs = getSharedPreferences(GuardService.PREFS, MODE_PRIVATE);
 
 LinearLayout root = new LinearLayout(this);
@@ -62,7 +64,7 @@ int pad = 40;
 root.setPadding(pad, pad, pad, pad);
 
 TextView title = new TextView(this);
-title.setText("近すぎガード v0.2.0");
+title.setText("近すぎガード v0.2.1");
 title.setTextSize(24);
 root.addView(title);
 
@@ -175,6 +177,27 @@ TextView sensors = new TextView(this);
 sensors.setText(sensorInventory());
 sensors.setTextIsSelectable(true);
 root.addView(sensors);
+
+TextView logTitle = new TextView(this);
+logTitle.setText("\n--- 診断ログ（長押しでコピー可）---");
+logTitle.setTextSize(18);
+root.addView(logTitle);
+final TextView logView = new TextView(this);
+logView.setText(DiagLog.readTail(6000));
+logView.setTextIsSelectable(true);
+logView.setTextSize(12);
+root.addView(logView);
+root.addView(button("診断ログを更新", new View.OnClickListener() {
+@Override public void onClick(View v) {
+logView.setText(DiagLog.readTail(6000));
+}
+}));
+root.addView(button("診断ログを消す", new View.OnClickListener() {
+@Override public void onClick(View v) {
+DiagLog.clear();
+logView.setText("(ログなし)");
+}
+}));
 
 ScrollView scroll = new ScrollView(this);
 scroll.addView(root);
