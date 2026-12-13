@@ -1,4 +1,4 @@
-# Scoot Back! v0.4.0
+# Scoot Back!（ちょこっとさがって！）v0.4.1
 
 スマホの顔がディスプレイに近すぎる場合に警告／黒画面にする Android アプリ。
 applicationId: `net.sharkpp.android.scootback`
@@ -80,3 +80,7 @@ applicationId: `net.sharkpp.android.scootback`
 「Scoot Back!」に改名し、applicationId も `net.sharkpp.android.scootback` に変更した
 （旧 FaceGuard / 近すぎガードとは別アプリとしてインストールされる）。
 アイコンも可愛い感じに作り直した。
+
+表示名は日本語で「ちょこっとさがって！」。監視中は、このアプリの画面を開いている間は
+対象アプリ設定や使用状況アクセスの有無によらず距離測定だけ常に有効になる
+（オーバーレイは出さない）。距離の確認や校正はこの状態で行える。

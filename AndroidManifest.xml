@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="net.sharkpp.android.scootback"
-    android:versionCode="7"
-    android:versionName="0.4.0">
+    android:versionCode="8"
+    android:versionName="0.4.1">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -35,7 +35,7 @@
     </queries>
 
     <application
-        android:label="Scoot Back!"
+        android:label="ちょこっとさがって！"
         android:icon="@drawable/icon"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 

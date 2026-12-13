@@ -75,6 +75,9 @@ public class GuardService extends Service implements SensorEventListener {
     public static volatile boolean tooClose = false;
     public static volatile String foregroundPackage = "";
     public static volatile boolean monitoringActive = false;
+    /** True while MainActivity is visible: distance measurement always runs
+     *  then (overlay suppressed), regardless of target-app settings. */
+    public static volatile boolean uiVisible = false;
 
     private static final int NOTIF_ID = 1;
     private static final String CHANNEL_ID = "scootback";
@@ -135,7 +138,11 @@ public class GuardService extends Service implements SensorEventListener {
     private void updateMonitoringGateInner() {
         boolean targetOnly = prefs.getBoolean("targetOnly", true);
         boolean should;
-        if (!targetOnly) {
+        if (uiVisible) {
+            // Own UI on screen: always measure distance (no overlay).
+            should = true;
+            if (cameraActive) status = "監視中（この画面では測定のみ）";
+        } else if (!targetOnly) {
             should = true;
         } else {
             Set<String> targets = prefs.getStringSet("targetPackages", null);
@@ -165,6 +172,10 @@ public class GuardService extends Service implements SensorEventListener {
             smoothedRatio = 0f;
             estimatedCm = -1f;
             faceConfidence = 0f;
+        }
+        if (should && cameraActive && !uiVisible
+                && status.contains("測定のみ")) {
+            status = "監視中";
         }
         monitoringActive = should && cameraActive;
         if (lastGateShould == null || lastGateShould != should) {
@@ -271,7 +282,7 @@ public class GuardService extends Service implements SensorEventListener {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(
-                    CHANNEL_ID, "Scoot Back!", NotificationManager.IMPORTANCE_LOW);
+                    CHANNEL_ID, "ちょこっとさがって！", NotificationManager.IMPORTANCE_LOW);
             nm.createNotificationChannel(ch);
         }
         Intent stopIntent = new Intent(this, GuardService.class).setAction(ACTION_STOP);
@@ -281,7 +292,7 @@ public class GuardService extends Service implements SensorEventListener {
         PendingIntent openPi = PendingIntent.getActivity(this, 1, openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("Scoot Back! 監視中")
+                .setContentTitle("ちょこっとさがって！ 監視中")
                 .setContentText("対象アプリの使用中だけ前面カメラで距離を見ます（画像は保存されません）")
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentIntent(openPi)
@@ -604,9 +615,7 @@ public class GuardService extends Service implements SensorEventListener {
             tooCloseSince = 0;
         }
 
-        boolean show = tooClose
-                && !(prefs.getBoolean("targetOnly", true)
-                        && getPackageName().equals(foregroundPackage));
+        boolean show = tooClose && !uiVisible;
         if (!show) {
             hideOverlay();
             return;
