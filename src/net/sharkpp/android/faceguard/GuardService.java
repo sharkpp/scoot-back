@@ -5,6 +5,9 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.app.AppOpsManager;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -44,6 +47,7 @@ import android.widget.TextView;
 
 import java.nio.ByteBuffer;
 import java.util.Collections;
+import java.util.Set;
 
 /**
  * Foreground service that watches the front camera (face size) and the
@@ -69,6 +73,8 @@ public class GuardService extends Service implements SensorEventListener {
     public static volatile float proximityCm = -1f;
     public static volatile float lightLux = -1f;
     public static volatile boolean tooClose = false;
+    public static volatile String foregroundPackage = "";
+    public static volatile boolean monitoringActive = false;
 
     private static final int NOTIF_ID = 1;
     private static final String CHANNEL_ID = "faceguard";
@@ -77,7 +83,6 @@ public class GuardService extends Service implements SensorEventListener {
     private static final long CLEAR_SUSTAIN_MS = 500;
     private static final long NO_FACE_CLEAR_MS = 3000;
     private static final long ESCALATE_MS = 3000;
-    private static final long SNOOZE_MS = 30000;
 
     private SharedPreferences prefs;
     private Handler mainHandler;
@@ -98,17 +103,97 @@ public class GuardService extends Service implements SensorEventListener {
     private long closeSince = 0;
     private long farSince = 0;
     private long tooCloseSince = 0;
-    private long snoozeUntil = 0;
     private float smoothedRatio = 0f;
     private boolean proximityNear = false;
+    private boolean cameraActive = false;
+    private long lastCameraFailAt = 0;
+    private long lastUsageQueryAt = 0;
+    private long lastUsageCheckAt = 0;
     private long proximityNearSince = 0;
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
-            evaluate();
+            updateMonitoringGate();
+            if (monitoringActive) evaluate();
             if (running) mainHandler.postDelayed(this, 500);
         }
     };
+
+    /** Camera runs only while a selected target app is in the foreground
+     *  (or always, when target-only mode is off). */
+    private void updateMonitoringGate() {
+        boolean targetOnly = prefs.getBoolean("targetOnly", true);
+        boolean should;
+        if (!targetOnly) {
+            should = true;
+        } else {
+            Set<String> targets = prefs.getStringSet("targetPackages", null);
+            if (targets == null || targets.isEmpty()) {
+                should = false;
+                status = "対象アプリが未選択です";
+            } else if (!hasUsageAccess()) {
+                should = false;
+                status = "使用状況アクセスが必要です";
+            } else {
+                updateForegroundPackage();
+                // Own app counts as monitored so calibration/live view work;
+                // the overlay itself is suppressed while our UI is foreground.
+                should = targets.contains(foregroundPackage)
+                        || getPackageName().equals(foregroundPackage);
+                if (!should) status = "待機中（対象アプリ外）";
+            }
+        }
+        if (should && !cameraActive
+                && System.currentTimeMillis() - lastCameraFailAt > 5000) {
+            startCamera();
+        } else if (!should && cameraActive) {
+            closeCamera();
+            hideOverlay();
+            tooClose = false;
+            currentRatio = 0f;
+            smoothedRatio = 0f;
+            estimatedCm = -1f;
+            faceConfidence = 0f;
+        }
+        monitoringActive = should && cameraActive;
+    }
+
+    private boolean hasUsageAccess() {
+        try {
+            AppOpsManager aom = (AppOpsManager) getSystemService(Context.APP_OPS_SERVICE);
+            int mode = aom.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    android.os.Process.myUid(), getPackageName());
+            return mode == AppOpsManager.MODE_ALLOWED;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void updateForegroundPackage() {
+        long now = System.currentTimeMillis();
+        if (now - lastUsageCheckAt < 1000) return;
+        lastUsageCheckAt = now;
+        try {
+            UsageStatsManager usm = (UsageStatsManager)
+                    getSystemService(Context.USAGE_STATS_SERVICE);
+            long begin = lastUsageQueryAt == 0 ? now - 5 * 60 * 1000 : lastUsageQueryAt;
+            UsageEvents events = usm.queryEvents(begin, now);
+            UsageEvents.Event event = new UsageEvents.Event();
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event);
+                int type = event.getEventType();
+                if (type == UsageEvents.Event.ACTIVITY_RESUMED) {
+                    foregroundPackage = event.getPackageName();
+                } else if (type == UsageEvents.Event.ACTIVITY_PAUSED
+                        && event.getPackageName().equals(foregroundPackage)) {
+                    foregroundPackage = "";
+                }
+            }
+            lastUsageQueryAt = now;
+        } catch (Exception e) {
+            status = "前面アプリ取得エラー: " + e.getMessage();
+        }
+    }
 
     @Override
     public void onCreate() {
@@ -130,7 +215,8 @@ public class GuardService extends Service implements SensorEventListener {
         status = "起動中";
         startForegroundWithNotification();
         registerSensors();
-        startCamera();
+        lastUsageQueryAt = 0;
+        foregroundPackage = "";
         mainHandler.post(tick);
         return START_STICKY;
     }
@@ -140,6 +226,7 @@ public class GuardService extends Service implements SensorEventListener {
         running = false;
         status = "停止中";
         tooClose = false;
+        monitoringActive = false;
         mainHandler.removeCallbacks(tick);
         hideOverlay();
         if (sensorManager != null) sensorManager.unregisterListener(this);
@@ -169,7 +256,7 @@ public class GuardService extends Service implements SensorEventListener {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("近すぎガード 監視中")
-                .setContentText("前面カメラで顔との距離を見ています（画像は保存されません）")
+                .setContentText("対象アプリの使用中だけ前面カメラで距離を見ます（画像は保存されません）")
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentIntent(openPi)
                 .addAction(new Notification.Action.Builder(null, "停止", stopPi).build())
@@ -215,9 +302,12 @@ public class GuardService extends Service implements SensorEventListener {
     // ---------- camera ----------
 
     private void startCamera() {
+        cameraActive = true;
         if (checkSelfPermission(android.Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
             status = "カメラ権限がありません";
+            cameraActive = false;
+            lastCameraFailAt = System.currentTimeMillis();
             return;
         }
         cameraThread = new HandlerThread("faceguard-camera");
@@ -241,6 +331,8 @@ public class GuardService extends Service implements SensorEventListener {
             }
             if (frontId == null) {
                 status = "前面カメラが見つかりません";
+                cameraActive = false;
+                lastCameraFailAt = System.currentTimeMillis();
                 return;
             }
             imageReader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
@@ -269,16 +361,22 @@ public class GuardService extends Service implements SensorEventListener {
                     status = "カメラ切断（他アプリが使用中？）";
                     camera.close();
                     cameraDevice = null;
+                    cameraActive = false;
+                    lastCameraFailAt = System.currentTimeMillis();
                 }
                 @Override public void onError(CameraDevice camera, int error) {
                     status = "カメラエラー: " + error;
                     camera.close();
                     cameraDevice = null;
+                    cameraActive = false;
+                    lastCameraFailAt = System.currentTimeMillis();
                 }
             }, cameraHandler);
             status = "カメラ起動中";
         } catch (CameraAccessException | SecurityException e) {
             status = "カメラを開けません: " + e.getMessage();
+            cameraActive = false;
+            lastCameraFailAt = System.currentTimeMillis();
         }
     }
 
@@ -329,6 +427,7 @@ public class GuardService extends Service implements SensorEventListener {
     }
 
     private void closeCamera() {
+        cameraActive = false;
         try {
             if (captureSession != null) captureSession.close();
         } catch (Exception ignored) {
@@ -428,7 +527,7 @@ public class GuardService extends Service implements SensorEventListener {
     // ---------- decision + overlay ----------
 
     private void evaluate() {
-        if (!running) return;
+        if (!running || !monitoringActive) return;
         long now = System.currentTimeMillis();
         float thresholdCm = prefs.getFloat("thresholdCm", 25f);
         boolean proximityAssist = prefs.getBoolean("proximityAssist", true);
@@ -459,7 +558,9 @@ public class GuardService extends Service implements SensorEventListener {
             tooCloseSince = 0;
         }
 
-        boolean show = tooClose && now >= snoozeUntil;
+        boolean show = tooClose
+                && !(prefs.getBoolean("targetOnly", true)
+                        && getPackageName().equals(foregroundPackage));
         if (!show) {
             hideOverlay();
             return;
@@ -497,15 +598,16 @@ public class GuardService extends Service implements SensorEventListener {
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 : WindowManager.LayoutParams.TYPE_PHONE;
         if (black) {
-            tv.setText("近すぎます\n少し離れてください\n\n（タップで30秒だけ消えます）");
+            tv.setText("ちかすぎるよ\nすこし はなれて みてね");
             tv.setTextColor(Color.WHITE);
-            tv.setTextSize(28);
+            tv.setTextSize(36);
             tv.setGravity(Gravity.CENTER);
             tv.setBackgroundColor(Color.BLACK);
+            // Taps are consumed but do nothing: the only way out is moving away.
+            tv.setClickable(true);
             tv.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    snoozeUntil = System.currentTimeMillis() + SNOOZE_MS;
-                    hideOverlay();
+                    // intentionally empty
                 }
             });
             lp = new WindowManager.LayoutParams(
@@ -516,9 +618,9 @@ public class GuardService extends Service implements SensorEventListener {
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.OPAQUE);
         } else {
-            tv.setText("⚠ 近すぎます。少し離れてください");
+            tv.setText("ちかすぎるよ！ すこし はなれてね");
             tv.setTextColor(Color.WHITE);
-            tv.setTextSize(20);
+            tv.setTextSize(24);
             tv.setGravity(Gravity.CENTER);
             tv.setPadding(24, 32, 24, 32);
             tv.setBackgroundColor(0xddc62828);

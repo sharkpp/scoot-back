@@ -1,6 +1,7 @@
 package net.sharkpp.android.faceguard;
 
 import android.Manifest;
+import android.app.AppOpsManager;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
@@ -8,6 +9,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.hardware.Sensor;
 import android.hardware.SensorManager;
 import android.net.Uri;
@@ -25,7 +27,14 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
@@ -53,7 +62,7 @@ int pad = 40;
 root.setPadding(pad, pad, pad, pad);
 
 TextView title = new TextView(this);
-title.setText("近すぎガード v0.1.1");
+title.setText("近すぎガード v0.2.0");
 title.setTextSize(24);
 root.addView(title);
 
@@ -87,6 +96,25 @@ root.addView(button("監視を停止", new View.OnClickListener() {
 @Override public void onClick(View v) {
 stopService(new Intent(MainActivity.this, GuardService.class));
 popup("監視を停止しました。");
+}
+}));
+
+root.addView(button("対象アプリを選ぶ（そのアプリの使用中だけ監視）", new View.OnClickListener() {
+@Override public void onClick(View v) {
+pickTargetApps();
+}
+}));
+root.addView(button("監視範囲を変える（選んだアプリだけ／すべてのアプリ）", new View.OnClickListener() {
+@Override public void onClick(View v) {
+boolean on = !prefs.getBoolean("targetOnly", true);
+prefs.edit().putBoolean("targetOnly", on).apply();
+updateSettings();
+popup(on ? "選んだアプリの使用中だけ監視します。" : "すべてのアプリで監視します。");
+}
+}));
+root.addView(button("使用状況アクセスを許可する（前面アプリ判定に必要）", new View.OnClickListener() {
+@Override public void onClick(View v) {
+requestUsageAccess();
 }
 }));
 
@@ -188,8 +216,11 @@ return "バナー→3秒後に黒画面";
 }
 
 private void updateSettings() {
+Set<String> targets = prefs.getStringSet("targetPackages", null);
 settingsView.setText(String.format(Locale.JAPAN,
-"警告距離: %.0f cm 未満\n警告方式: %s\n近接補助: %s / 振動: %s\n校正値: ratio=%.3f @ %.0f cm",
+"監視範囲: %s（対象 %d アプリ）\n警告距離: %.0f cm 未満\n警告方式: %s\n近接補助: %s / 振動: %s\n校正値: ratio=%.3f @ %.0f cm",
+prefs.getBoolean("targetOnly", true) ? "選んだアプリだけ" : "すべてのアプリ",
+targets == null ? 0 : targets.size(),
 prefs.getFloat("thresholdCm", 25f),
 modeName(prefs.getInt("mode", 2)),
 prefs.getBoolean("proximityAssist", true)? "ON": "OFF",
@@ -202,7 +233,7 @@ private void updateLive() {
 String est = GuardService.estimatedCm > 0
 ? String.format(Locale.JAPAN, "%.0f cm", GuardService.estimatedCm): "—";
 liveView.setText(String.format(Locale.JAPAN,
-"状態: %s%s\n推定距離: %s（顔信頼度 %.2f, ratio %.3f）\n近接: %s / 照度: %s",
+"状態: %s%s\n前面アプリ: %s\n推定距離: %s（顔信頼度 %.2f, ratio %.3f）\n近接: %s / 照度: %s",
 GuardService.status,
 GuardService.tooClose? "": "",
 est,
@@ -258,10 +289,21 @@ popup("先にオーバーレイ権限（他のアプリの上に重ねて表示�
 + "右上の「︙」→「制限付き設定を許可」を先に実行してください。");
 return;
 }
+if (prefs.getBoolean("targetOnly", true)) {
+Set<String> targets = prefs.getStringSet("targetPackages", null);
+if (targets == null || targets.isEmpty()) {
+popup("先に「対象アプリを選ぶ」で、監視するアプリを選んでください。");
+return;
+}
+if (!hasUsageAccess()) {
+popup("前面アプリの判定に「使用状況アクセス」が必要です。先に許可してください。");
+return;
+}
+}
 Intent i = new Intent(this, GuardService.class);
 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
 else startService(i);
-popup("監視を開始しました。他のアプリを使っている間も前面カメラで距離を見ます。"
+popup("監視を開始しました。対象アプリを使っている間だけ前面カメラで距離を見ます。"
 + "カメラ使用中インジケーターが表示されます。");
 }
 
@@ -324,6 +366,81 @@ startActivity(i);
 } catch (Exception e) {
 popup("設定画面を開けませんでした: " + e.getMessage());
 }
+}
+
+
+private boolean hasUsageAccess() {
+try {
+AppOpsManager aom = (AppOpsManager) getSystemService(Context.APP_OPS_SERVICE);
+int mode = aom.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
+android.os.Process.myUid(), getPackageName());
+return mode == AppOpsManager.MODE_ALLOWED;
+} catch (Exception e) {
+return false;
+}
+}
+
+private void requestUsageAccess() {
+if (hasUsageAccess()) {
+popup("使用状況アクセスは許可済みです。");
+return;
+}
+popup("次に開く画面で「近すぎガード」を選んで、使用状況へのアクセスを許可してください。\n\n"
++ "「アプリはアクセスを拒否されました」と出る場合は、設定 → アプリ → 近すぎガード → "
++ "右上の「︙」→「制限付き設定を許可」を先に実行してください。");
+try {
+startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+} catch (Exception e) {
+popup("設定画面を開けませんでした: " + e.getMessage());
+}
+}
+
+private void pickTargetApps() {
+PackageManager pm = getPackageManager();
+Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+List<ResolveInfo> infos = pm.queryIntentActivities(query, 0);
+Map<String, String> byPackage = new LinkedHashMap<String, String>();
+for (ResolveInfo info : infos) {
+String pkg = info.activityInfo.packageName;
+if (pkg.equals(getPackageName())) continue;
+if (!byPackage.containsKey(pkg)) {
+byPackage.put(pkg, info.loadLabel(pm).toString());
+}
+}
+final List<String> packages = new ArrayList<String>(byPackage.keySet());
+Collections.sort(packages, new Comparator<String>() {
+@Override public int compare(String a, String b) {
+return byPackage.get(a).compareTo(byPackage.get(b));
+}
+});
+String[] labels = new String[packages.size()];
+final boolean[] checked = new boolean[packages.size()];
+Set<String> current = prefs.getStringSet("targetPackages", null);
+for (int i = 0; i < packages.size(); i++) {
+labels[i] = byPackage.get(packages.get(i));
+checked[i] = current != null && current.contains(packages.get(i));
+}
+new AlertDialog.Builder(this)
+.setTitle("監視するアプリを選ぶ")
+.setMultiChoiceItems(labels, checked, new DialogInterface.OnMultiChoiceClickListener() {
+@Override public void onClick(DialogInterface dialog, int which, boolean isChecked) {
+checked[which] = isChecked;
+}
+})
+.setPositiveButton("OK", new DialogInterface.OnClickListener() {
+@Override public void onClick(DialogInterface dialog, int which) {
+Set<String> selected = new HashSet<String>();
+for (int i = 0; i < packages.size(); i++) {
+if (checked[i]) selected.add(packages.get(i));
+}
+prefs.edit().putStringSet("targetPackages", selected).apply();
+updateSettings();
+popup("対象アプリを " + selected.size() + " 件選びました。"
++ (selected.isEmpty() ? "\n未選択だと監視は始まりません。" : ""));
+}
+})
+.setNegativeButton("キャンセル", null)
+.show();
 }
 
 private String sensorInventory() {
