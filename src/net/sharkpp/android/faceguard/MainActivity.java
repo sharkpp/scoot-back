@@ -53,7 +53,7 @@ int pad = 40;
 root.setPadding(pad, pad, pad, pad);
 
 TextView title = new TextView(this);
-title.setText("近すぎガード v0.1");
+title.setText("近すぎガード v0.1.1");
 title.setTextSize(24);
 root.addView(title);
 
@@ -231,7 +231,13 @@ requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
 return;
 }
 if (Build.VERSION.SDK_INT >= 23 &&!Settings.canDrawOverlays(this)) {
-popup("次に開く画面で「他のアプリの上に重ねて表示」を許可してください。");
+popup("次に開く画面で「他のアプリの上に重ねて表示」を許可してください。\n\n"
++ "「アプリはアクセスを拒否されました」と出る場合は、サイドロードしたアプリへの"
++ "「制限付き設定」によるブロックです。その場合は:\n"
++ "1. 設定 → アプリ → 近すぎガード を開く\n"
++ "2. 右上の「︙」→「制限付き設定を許可」を選ぶ（認証あり）\n"
++ "3. もう一度この画面に戻って許可をONにする\n"
++ "の順で解除できます。");
 Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
 Uri.parse("package:" + getPackageName()));
 startActivity(i);
@@ -247,7 +253,9 @@ popup("先にカメラ権限を許可してください。");
 return;
 }
 if (Build.VERSION.SDK_INT >= 23 &&!Settings.canDrawOverlays(this)) {
-popup("先にオーバーレイ権限（他のアプリの上に重ねて表示）を許可してください。");
+popup("先にオーバーレイ権限（他のアプリの上に重ねて表示）を許可してください。\n\n"
++ "「アプリはアクセスを拒否されました」と出る場合は、設定 → アプリ → 近すぎガード → "
++ "右上の「︙」→「制限付き設定を許可」を先に実行してください。");
 return;
 }
 Intent i = new Intent(this, GuardService.class);

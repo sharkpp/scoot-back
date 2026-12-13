@@ -1,4 +1,4 @@
-# 近すぎガード (FaceGuard) v0.1
+# 近すぎガード (FaceGuard) v0.1.1
 
 スマホの顔がディスプレイに近すぎる場合に警告／黒画面にする Android アプリ。
 applicationId: `net.sharkpp.android.faceguard`
@@ -45,3 +45,10 @@ applicationId: `net.sharkpp.android.faceguard`
 ## ビルド
 
 `./build.sh`（既存アプリと同じ手動パイプライン: aapt2 → javac → d8 → zipalign → apksigner）
+
+## インストール時の注意（実機で確認済み 2026-12-13）
+
+サイドロードしたアプリでは、オーバーレイ権限をONにしようとすると
+「アプリはアクセスを拒否されました」と表示され、制限付き設定でブロックされる。
+解除手順: 設定 → アプリ → 近すぎガード → 右上の「︙」→「制限付き設定を許可」
+（認証あり）→ オーバーレイ権限をONにする。
