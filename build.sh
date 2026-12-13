@@ -1,5 +1,5 @@
 #!/bin/bash
-# FaceGuard manual build: aapt2 -> javac -> d8 -> zipalign -> apksigner
+# Scoot Back! manual build: aapt2 -> javac -> d8 -> zipalign -> apksigner
 # Same pipeline as keycheck-app/build.sh
 set -euo pipefail
 
@@ -8,7 +8,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 SDK="$HOME/workspace/tools/android-sdk"
 BT="$SDK/build-tools/34.0.0"
 ANDROID_JAR="$SDK/platforms/android-31/android.jar"
-PROJ="$HOME/workspace/faceguard-app"
+PROJ="$HOME/workspace/scoot-back-app"
 BUILD="$PROJ/build"
 rm -rf "$BUILD"
 mkdir -p "$BUILD/classes" "$BUILD/dex"
@@ -52,10 +52,10 @@ echo "== apksigner sign =="
 "$BT/apksigner" sign \
     --ks "$PROJ/debug.keystore" --ks-pass pass:android \
     --key-pass pass:android --ks-key-alias androiddebugkey \
-    --out "$PROJ/faceguard.apk" "$BUILD/aligned.apk"
+    --out "$PROJ/scootback.apk" "$BUILD/aligned.apk"
 
 echo "== verify =="
-"$BT/apksigner" verify --print-certs "$PROJ/faceguard.apk"
-"$BT/aapt2" dump badging "$PROJ/faceguard.apk" | head -20 || true
-ls -la "$PROJ/faceguard.apk"
+"$BT/apksigner" verify --print-certs "$PROJ/scootback.apk"
+"$BT/aapt2" dump badging "$PROJ/scootback.apk" | head -20 || true
+ls -la "$PROJ/scootback.apk"
 echo "BUILD OK"

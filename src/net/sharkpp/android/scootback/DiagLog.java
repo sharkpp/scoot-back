@@ -1,4 +1,4 @@
-package net.sharkpp.android.faceguard;
+package net.sharkpp.android.scootback;
 
 import android.content.Context;
 
@@ -36,7 +36,7 @@ public class DiagLog {
     public static synchronized void log(String message) {
         if (appContext == null) return;
         try {
-            File file = new File(appContext.getFilesDir(), "faceguard.log");
+            File file = new File(appContext.getFilesDir(), "scootback.log");
             if (file.exists() && file.length() > 65536) {
                 String tail = readTail(32768);
                 FileOutputStream fos = new FileOutputStream(file, false);
@@ -55,7 +55,7 @@ public class DiagLog {
     public static synchronized String readTail(int maxChars) {
         if (appContext == null) return "";
         try {
-            File file = new File(appContext.getFilesDir(), "faceguard.log");
+            File file = new File(appContext.getFilesDir(), "scootback.log");
             if (!file.exists()) return "(ログなし)";
             FileInputStream fis = new FileInputStream(file);
             byte[] buf = new byte[(int) Math.min(file.length(), 262144)];
@@ -75,7 +75,7 @@ public class DiagLog {
     public static synchronized void clear() {
         if (appContext == null) return;
         try {
-            new File(appContext.getFilesDir(), "faceguard.log").delete();
+            new File(appContext.getFilesDir(), "scootback.log").delete();
         } catch (Exception ignored) {
         }
     }

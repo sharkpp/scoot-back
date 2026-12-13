@@ -1,7 +1,7 @@
-# 近すぎガード (FaceGuard) v0.3.0
+# Scoot Back! v0.4.0
 
 スマホの顔がディスプレイに近すぎる場合に警告／黒画面にする Android アプリ。
-applicationId: `net.sharkpp.android.faceguard`
+applicationId: `net.sharkpp.android.scootback`
 
 ## 方式の検討
 
@@ -53,7 +53,7 @@ applicationId: `net.sharkpp.android.faceguard`
 
 サイドロードしたアプリでは、オーバーレイ権限をONにしようとすると
 「アプリはアクセスを拒否されました」と表示され、制限付き設定でブロックされる。
-解除手順: 設定 → アプリ → 近すぎガード → 右上の「︙」→「制限付き設定を許可」
+解除手順: 設定 → アプリ → Scoot Back! → 右上の「︙」→「制限付き設定を許可」
 （認証あり）→ オーバーレイ権限をONにする。
 
 ## 対象アプリ限定監視（v0.2.0）
@@ -74,3 +74,9 @@ applicationId: `net.sharkpp.android.faceguard`
 - 対象アプリ選択では、アプリ名が空欄の場合はパッケージIDを表示する
   （名前がある場合もIDを併記）
 - センサー一覧・診断ログ・詳細値はデバッグモードONのときだけ表示
+
+## 改名（v0.4.0）
+
+「Scoot Back!」に改名し、applicationId も `net.sharkpp.android.scootback` に変更した
+（旧 FaceGuard / 近すぎガードとは別アプリとしてインストールされる）。
+アイコンも可愛い感じに作り直した。

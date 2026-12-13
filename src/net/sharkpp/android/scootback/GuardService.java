@@ -1,4 +1,4 @@
-package net.sharkpp.android.faceguard;
+package net.sharkpp.android.scootback;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -61,8 +61,8 @@ import java.util.Set;
  */
 public class GuardService extends Service implements SensorEventListener {
 
-    public static final String ACTION_STOP = "net.sharkpp.android.faceguard.STOP";
-    public static final String PREFS = "faceguard";
+    public static final String ACTION_STOP = "net.sharkpp.android.scootback.STOP";
+    public static final String PREFS = "scootback";
 
     // Live state read by MainActivity (same process).
     public static volatile boolean running = false;
@@ -77,7 +77,7 @@ public class GuardService extends Service implements SensorEventListener {
     public static volatile boolean monitoringActive = false;
 
     private static final int NOTIF_ID = 1;
-    private static final String CHANNEL_ID = "faceguard";
+    private static final String CHANNEL_ID = "scootback";
     private static final long FRAME_INTERVAL_MS = 250;
     private static final long TRIGGER_SUSTAIN_MS = 800;
     private static final long CLEAR_SUSTAIN_MS = 500;
@@ -271,7 +271,7 @@ public class GuardService extends Service implements SensorEventListener {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(
-                    CHANNEL_ID, "近すぎガード", NotificationManager.IMPORTANCE_LOW);
+                    CHANNEL_ID, "Scoot Back!", NotificationManager.IMPORTANCE_LOW);
             nm.createNotificationChannel(ch);
         }
         Intent stopIntent = new Intent(this, GuardService.class).setAction(ACTION_STOP);
@@ -281,7 +281,7 @@ public class GuardService extends Service implements SensorEventListener {
         PendingIntent openPi = PendingIntent.getActivity(this, 1, openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("近すぎガード 監視中")
+                .setContentTitle("Scoot Back! 監視中")
                 .setContentText("対象アプリの使用中だけ前面カメラで距離を見ます（画像は保存されません）")
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentIntent(openPi)
@@ -351,7 +351,7 @@ public class GuardService extends Service implements SensorEventListener {
             lastCameraFailAt = System.currentTimeMillis();
             return;
         }
-        cameraThread = new HandlerThread("faceguard-camera");
+        cameraThread = new HandlerThread("scootback-camera");
         cameraThread.start();
         cameraHandler = new Handler(cameraThread.getLooper());
         CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);

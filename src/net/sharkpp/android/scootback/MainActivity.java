@@ -1,4 +1,4 @@
-package net.sharkpp.android.faceguard;
+package net.sharkpp.android.scootback;
 
 import android.Manifest;
 import android.app.Activity;
@@ -88,7 +88,7 @@ root.setBackgroundColor(Color.WHITE);
 
 // App bar
 TextView bar = new TextView(this);
-bar.setText("近すぎガード");
+bar.setText("Scoot Back!");
 bar.setTextColor(Color.WHITE);
 bar.setTextSize(20);
 bar.setBackgroundColor(COLOR_BAR);
@@ -576,7 +576,7 @@ return;
 popup("次に開く画面で「他のアプリの上に重ねて表示」を許可してください。\n\n"
 + "「アプリはアクセスを拒否されました」と出る場合は、サイドロードしたアプリへの"
 + "「制限付き設定」によるブロックです。その場合は:\n"
-+ "1. 設定 → アプリ → 近すぎガード を開く\n"
++ "1. 設定 → アプリ → Scoot Back! を開く\n"
 + "2. 右上の「︙」→「制限付き設定を許可」を選ぶ（認証あり）\n"
 + "3. もう一度この画面に戻って許可をONにする\n"
 + "の順で解除できます。");
@@ -666,8 +666,8 @@ if (hasUsageAccess()) {
 popup("使用状況アクセスは許可済みです。");
 return;
 }
-popup("次に開く画面で「近すぎガード」を選んで、使用状況へのアクセスを許可してください。\n\n"
-+ "「アプリはアクセスを拒否されました」と出る場合は、設定 → アプリ → 近すぎガード → "
+popup("次に開く画面で「Scoot Back!」を選んで、使用状況へのアクセスを許可してください。\n\n"
++ "「アプリはアクセスを拒否されました」と出る場合は、設定 → アプリ → Scoot Back! → "
 + "右上の「︙」→「制限付き設定を許可」を先に実行してください。");
 try {
 startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
