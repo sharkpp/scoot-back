@@ -29,6 +29,7 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -69,6 +70,15 @@ private boolean permExpanded = false;
 private TextView batteryView;
 private TextView targetAppsSubView;
 private LinearLayout debugContainer;
+private FrameLayout pageHost;
+private LinearLayout drawerPanel;
+private View drawerScrim;
+private LinearLayout drawerMenu;
+private TextView barTitle;
+private String currentPage = "ダッシュボード";
+private long lastIconTapAt = 0;
+private final java.util.Map<String, View> pages =
+new java.util.LinkedHashMap<String, View>();
 private TextView logView;
 private EditText calibDistInput;
 private boolean initializing = true;
@@ -102,17 +112,41 @@ LinearLayout root = new LinearLayout(this);
 root.setOrientation(LinearLayout.VERTICAL);
 root.setBackgroundColor(Color.WHITE);
 
-// App bar
-TextView bar = new TextView(this);
-bar.setText("ちょこっとさがって！");
-bar.setTextColor(Color.WHITE);
-bar.setTextSize(20);
+// App bar with hamburger menu
+LinearLayout bar = new LinearLayout(this);
+bar.setOrientation(LinearLayout.HORIZONTAL);
+bar.setGravity(Gravity.CENTER_VERTICAL);
 bar.setBackgroundColor(COLOR_BAR);
-bar.setPadding(dp(16), dp(14), dp(16), dp(14));
+TextView hamburger = new TextView(this);
+hamburger.setText("☰");
+hamburger.setTextColor(Color.WHITE);
+hamburger.setTextSize(24);
+hamburger.setPadding(dp(16), dp(10), dp(8), dp(10));
+hamburger.setClickable(true);
+hamburger.setOnClickListener(new View.OnClickListener() {
+@Override public void onClick(View v) {
+setDrawerOpen(drawerPanel.getVisibility() != View.VISIBLE);
+}
+});
+bar.addView(hamburger);
+barTitle = new TextView(this);
+barTitle.setText("ダッシュボード");
+barTitle.setTextColor(Color.WHITE);
+barTitle.setTextSize(20);
+barTitle.setPadding(dp(8), dp(14), dp(16), dp(14));
+bar.addView(barTitle);
 root.addView(bar);
 
-LinearLayout content = new LinearLayout(this);
-content.setOrientation(LinearLayout.VERTICAL);
+pageHost = new FrameLayout(this);
+root.addView(pageHost, new LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+LinearLayout dashboardPage = makePage("ダッシュボード");
+LinearLayout setupPage = makePage("初期設定");
+LinearLayout settingsPage = makePage("設定");
+LinearLayout versionPage = makePage("バージョン情報");
+LinearLayout licensePage = makePage("ライセンス表示");
+LinearLayout debugPage = makePage("デバッグ");
+LinearLayout content = dashboardPage;
 
 // ---- 状態 ----
 content.addView(sectionHeader("状態"));
@@ -147,7 +181,8 @@ startGuard(false);
 });
 content.addView(startStopButton);
 
-// ---- 権限 ----
+// ---- 初期設定: 権限 ----
+content = setupPage;
 content.addView(sectionHeader("権限"));
 TextView permSummaryMark = statusMark();
 permSummaryMark.setText("✅");
@@ -228,7 +263,8 @@ pickTargetApps();
 content.addView(targetRow);
 content.addView(divider());
 
-// ---- 警告設定 ----
+// ---- 設定: 警告設定 ----
+content = settingsPage;
 content.addView(sectionHeader("警告設定"));
 final float[] distOptions = {15f, 20f, 25f, 30f, 35f, 40f};
 String[] distLabels = new String[distOptions.length];
@@ -346,20 +382,10 @@ promptSetPasscode(false);
 }
 });
 content.addView(changePasscodeRow);
-content.addView(switchRow("デバッグモード", "センサー一覧・診断ログ・詳細値を表示する",
-prefs.getBoolean("debugMode", false),
-new Switch.OnCheckedChangeListener() {
-@Override public void onCheckedChanged(android.widget.CompoundButton b,
-boolean checked) {
-prefs.edit().putBoolean("debugMode", checked).apply();
-updateDebugVisibility();
-}
-}));
+
 
 // ---- デバッグ ----
-debugContainer = new LinearLayout(this);
-debugContainer.setOrientation(LinearLayout.VERTICAL);
-debugContainer.addView(sectionHeader("デバッグ"));
+debugContainer = debugPage;
 detailView = new TextView(this);
 detailView.setTextSize(14);
 detailView.setPadding(dp(16), dp(8), dp(16), dp(8));
@@ -404,24 +430,65 @@ logView.setText("(ログなし)");
 }
 });
 debugContainer.addView(logClear);
-content.addView(debugContainer);
 
-ScrollView scroll = new ScrollView(this);
-scroll.addView(content);
-root.addView(scroll, new LinearLayout.LayoutParams(
-ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+buildVersionPage(versionPage);
+buildLicensePage(licensePage);
+
 FrameLayout frame = new FrameLayout(this);
 frame.addView(root);
+drawerScrim = new View(this);
+drawerScrim.setBackgroundColor(0x66000000);
+drawerScrim.setVisibility(View.GONE);
+drawerScrim.setClickable(true);
+drawerScrim.setOnClickListener(new View.OnClickListener() {
+@Override public void onClick(View v) {
+setDrawerOpen(false);
+}
+});
+frame.addView(drawerScrim, new FrameLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+drawerPanel = new LinearLayout(this);
+drawerPanel.setOrientation(LinearLayout.VERTICAL);
+drawerPanel.setBackgroundColor(Color.WHITE);
+drawerPanel.setVisibility(View.GONE);
+TextView drawerHeader = new TextView(this);
+drawerHeader.setText("ちょこっとさがって！");
+drawerHeader.setTextColor(Color.WHITE);
+drawerHeader.setTextSize(18);
+drawerHeader.setBackgroundColor(COLOR_BAR);
+drawerHeader.setPadding(dp(16), dp(18), dp(16), dp(18));
+drawerPanel.addView(drawerHeader);
+drawerMenu = new LinearLayout(this);
+drawerMenu.setOrientation(LinearLayout.VERTICAL);
+drawerPanel.addView(drawerMenu);
+FrameLayout.LayoutParams drawerLp = new FrameLayout.LayoutParams(
+dp(260), ViewGroup.LayoutParams.MATCH_PARENT);
+drawerLp.gravity = Gravity.START;
+frame.addView(drawerPanel, drawerLp);
 lockContainer = buildLockView();
 frame.addView(lockContainer);
 setContentView(frame);
+rebuildDrawerMenu();
+showPage("ダッシュボード");
 
 initializing = false;
 updateLockRows();
 showLockIfNeeded();
 updateTargetAppsSub();
-updateDebugVisibility();
 updateLive();
+}
+
+@Override
+public void onBackPressed() {
+if (drawerPanel != null && drawerPanel.getVisibility() == View.VISIBLE) {
+setDrawerOpen(false);
+} else if ("ライセンス表示".equals(currentPage)) {
+showPage("バージョン情報");
+} else if (!"ダッシュボード".equals(currentPage)) {
+showPage("ダッシュボード");
+} else {
+super.onBackPressed();
+}
 }
 
 @Override
@@ -586,7 +653,7 @@ PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
 batteryView.setText(pm!= null
 && pm.isIgnoringBatteryOptimizations(getPackageName())? "✅": "—");
 
-if (debugContainer.getVisibility() == View.VISIBLE) {
+if ("デバッグ".equals(currentPage)) {
 detailView.setText(String.format(Locale.JAPAN,
 "前面アプリ: %s\n顔信頼度: %.2f / ratio: %.3f\n近接: %s / 照度: %s\n"
 + "校正値: ratio=%.3f @ %.0f cm / 警告距離: %.0f cm",
@@ -628,10 +695,147 @@ if (names.size() > 5) sb.append(" ほか");
 targetAppsSubView.setText(sb.toString());
 }
 
-private void updateDebugVisibility() {
-boolean debug = prefs.getBoolean("debugMode", false);
-debugContainer.setVisibility(debug? View.VISIBLE: View.GONE);
-if (debug) logView.setText(DiagLog.readTail(6000));
+private LinearLayout makePage(String name) {
+LinearLayout page = new LinearLayout(this);
+page.setOrientation(LinearLayout.VERTICAL);
+ScrollView scroll = new ScrollView(this);
+scroll.addView(page);
+scroll.setVisibility(View.GONE);
+pageHost.addView(scroll, new FrameLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+pages.put(name, scroll);
+return page;
+}
+
+private void showPage(String name) {
+currentPage = name;
+for (java.util.Map.Entry<String, View> e : pages.entrySet()) {
+e.getValue().setVisibility(e.getKey().equals(name) ? View.VISIBLE : View.GONE);
+}
+barTitle.setText(name);
+if ("デバッグ".equals(name)) logView.setText(DiagLog.readTail(6000));
+setDrawerOpen(false);
+}
+
+private void setDrawerOpen(boolean open) {
+if (drawerPanel == null) return;
+drawerPanel.setVisibility(open ? View.VISIBLE : View.GONE);
+drawerScrim.setVisibility(open ? View.VISIBLE : View.GONE);
+}
+
+private boolean developerMode() {
+return prefs.getBoolean("developerMode", prefs.getBoolean("debugMode", false));
+}
+
+private void rebuildDrawerMenu() {
+drawerMenu.removeAllViews();
+String[] items = developerMode()
+? new String[]{"ダッシュボード", "初期設定", "設定", "バージョン情報", "デバッグ"}
+: new String[]{"ダッシュボード", "初期設定", "設定", "バージョン情報"};
+for (final String item : items) {
+TextView tv = new TextView(this);
+tv.setText(item);
+tv.setTextSize(17);
+tv.setPadding(dp(20), dp(14), dp(16), dp(14));
+tv.setClickable(true);
+tv.setOnClickListener(new View.OnClickListener() {
+@Override public void onClick(View v) {
+showPage(item);
+}
+});
+drawerMenu.addView(tv);
+drawerMenu.addView(divider());
+}
+}
+
+private void buildVersionPage(LinearLayout page) {
+ImageView icon = new ImageView(this);
+try {
+icon.setImageDrawable(getPackageManager().getApplicationIcon(getPackageName()));
+} catch (Exception ignored) {
+}
+LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(96), dp(96));
+iconLp.gravity = Gravity.CENTER_HORIZONTAL;
+iconLp.setMargins(0, dp(24), 0, dp(8));
+icon.setLayoutParams(iconLp);
+icon.setClickable(true);
+icon.setOnClickListener(new View.OnClickListener() {
+@Override public void onClick(View v) {
+long now = System.currentTimeMillis();
+if (now - lastIconTapAt < 400) {
+boolean on = !developerMode();
+prefs.edit().putBoolean("developerMode", on).apply();
+rebuildDrawerMenu();
+popup(on ? "開発者モードを有効にしました。メニューに「デバッグ」が追加されます。"
+: "開発者モードを無効にしました。");
+if (!on && "デバッグ".equals(currentPage)) showPage("ダッシュボード");
+lastIconTapAt = 0;
+} else {
+lastIconTapAt = now;
+}
+}
+});
+page.addView(icon);
+TextView name = new TextView(this);
+name.setText("ちょこっとさがって！");
+name.setTextSize(20);
+name.setGravity(Gravity.CENTER);
+page.addView(name);
+String version = "";
+try {
+version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+} catch (Exception ignored) {
+}
+TextView ver = new TextView(this);
+ver.setText("バージョン " + version);
+ver.setTextColor(COLOR_SUB);
+ver.setGravity(Gravity.CENTER);
+ver.setPadding(0, dp(4), 0, dp(16));
+page.addView(ver);
+page.addView(clickableRow("リポジトリ", "github.com/sharkpp/scoot-back", statusMark(),
+new View.OnClickListener() {
+@Override public void onClick(View v) {
+try {
+startActivity(new Intent(Intent.ACTION_VIEW,
+Uri.parse("https://github.com/sharkpp/scoot-back")));
+} catch (Exception e) {
+popup("ブラウザを開けませんでした: " + e.getMessage());
+}
+}
+}));
+page.addView(clickableRow("ライセンス表示", "MIT License", statusMark(),
+new View.OnClickListener() {
+@Override public void onClick(View v) {
+showPage("ライセンス表示");
+}
+}));
+}
+
+private void buildLicensePage(LinearLayout page) {
+TextView tv = new TextView(this);
+tv.setText("MIT License\n\n"
++ "Copyright (c) 2026 sharkpp\n\n"
++ "Permission is hereby granted, free of charge, to any person obtaining a copy "
++ "of this software and associated documentation files (the \"Software\"), to deal "
++ "in the Software without restriction, including without limitation the rights "
++ "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell "
++ "copies of the Software, and to permit persons to whom the Software is "
++ "furnished to do so, subject to the following conditions:\n\n"
++ "The above copyright notice and this permission notice shall be included in all "
++ "copies or substantial portions of the Software.\n\n"
++ "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR "
++ "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, "
++ "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE "
++ "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER "
++ "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, "
++ "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE "
++ "SOFTWARE.\n\n"
++ "同梱アセットは自作アイコンのみで、第三者ライブラリは使っていません"
++ "（Android標準APIのみ）。");
+tv.setTextIsSelectable(true);
+tv.setTextSize(13);
+tv.setPadding(dp(16), dp(16), dp(16), dp(16));
+page.addView(tv);
 }
 
 /** App label, falling back to the package id when the label is empty. */
