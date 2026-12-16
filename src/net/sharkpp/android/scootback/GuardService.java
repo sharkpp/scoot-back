@@ -66,6 +66,23 @@ public class GuardService extends Service implements SensorEventListener {
             "net.sharkpp.android.scootback.HIDE_OVERLAY";
     public static final String PREFS = "scootback";
 
+    /**
+     * Whether the user left monitoring on. Persisted so a reboot or an
+     * app update (which kill the service) can be told apart from an
+     * explicit stop; BootReceiver uses it to offer resuming. Defaults
+     * to false: versions before this flag existed recorded nothing, so
+     * monitoring must be started once after updating for it to apply.
+     */
+    public static boolean monitoringDesired(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean("monitoringDesired", false);
+    }
+
+    public static void setMonitoringDesired(Context context, boolean desired) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean("monitoringDesired", desired).apply();
+    }
+
     // Live state read by MainActivity (same process).
     public static volatile boolean running = false;
     public static volatile String status = "停止中";
@@ -244,6 +261,7 @@ public class GuardService extends Service implements SensorEventListener {
             return START_STICKY;
         }
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            setMonitoringDesired(this, false);
             stopSelf();
             return START_NOT_STICKY;
         }

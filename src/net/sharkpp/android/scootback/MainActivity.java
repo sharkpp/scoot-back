@@ -138,9 +138,10 @@ startStopButton.setLayoutParams(btnLp);
 startStopButton.setOnClickListener(new View.OnClickListener() {
 @Override public void onClick(View v) {
 if (GuardService.running) {
+GuardService.setMonitoringDesired(MainActivity.this, false);
 stopService(new Intent(MainActivity.this, GuardService.class));
 } else {
-startGuard();
+startGuard(false);
 }
 }
 });
@@ -427,6 +428,15 @@ updateLive();
 protected void onResume() {
 super.onResume();
 GuardService.uiVisible = true;
+// Monitoring was left on but the service is gone (reboot, app update,
+// or the resume notification was tapped): a camera foreground service
+// can only be created while this activity is visible, so resume here.
+// An explicit stop clears the desired state and this does nothing.
+if (!GuardService.running && GuardService.monitoringDesired(this)
+&& checkSelfPermission(Manifest.permission.CAMERA)
+== PackageManager.PERMISSION_GRANTED) {
+startGuard(true);
+}
 if (GuardService.running) {
 startService(new Intent(this, GuardService.class)
 .setAction(GuardService.ACTION_HIDE_OVERLAY));
@@ -655,12 +665,13 @@ startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
 Uri.parse("package:" + getPackageName())));
 }
 
-private void startGuard() {
+private void startGuard(boolean quiet) {
 if (checkSelfPermission(Manifest.permission.CAMERA)
 != PackageManager.PERMISSION_GRANTED) {
-popup("先にカメラ権限を許可してください。");
+if (!quiet) popup("先にカメラ権限を許可してください。");
 return;
 }
+GuardService.setMonitoringDesired(this, true);
 Intent i = new Intent(this, GuardService.class);
 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
 else startService(i);
@@ -678,7 +689,7 @@ missing.append("・対象アプリが未選択のため、他のアプリでは�
 missing.append("・使用状況アクセスがないため、対象アプリを判定できません\n");
 }
 }
-if (missing.length() > 0) {
+if (!quiet && missing.length() > 0) {
 popup("監視を開始しました。この画面では距離測定が有効です。\n\n" + missing);
 }
 }
