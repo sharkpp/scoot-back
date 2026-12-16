@@ -386,6 +386,15 @@ content.addView(changePasscodeRow);
 
 // ---- デバッグ ----
 debugContainer = debugPage;
+debugContainer.addView(switchRow("顔認識状態オーバーレイ",
+"監視中、画面左上に顔の検出状態・信頼度・推定距離を表示する",
+prefs.getBoolean("debugOverlay", false),
+new Switch.OnCheckedChangeListener() {
+@Override public void onCheckedChanged(android.widget.CompoundButton b,
+boolean checked) {
+prefs.edit().putBoolean("debugOverlay", checked).apply();
+}
+}));
 detailView = new TextView(this);
 detailView.setTextSize(14);
 detailView.setPadding(dp(16), dp(8), dp(16), dp(8));

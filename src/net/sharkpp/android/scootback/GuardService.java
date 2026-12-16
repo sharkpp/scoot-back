@@ -118,6 +118,7 @@ public class GuardService extends Service implements SensorEventListener {
     private SensorManager sensorManager;
     private WindowManager windowManager;
     private View overlayView;
+    private TextView debugOverlayView;
     private boolean overlayBlack = false;
 
     private long lastFrameAt = 0;
@@ -199,6 +200,7 @@ public class GuardService extends Service implements SensorEventListener {
             status = "監視中";
         }
         monitoringActive = should && cameraActive;
+        if (!monitoringActive) updateDebugOverlay();
         if (lastGateShould == null || lastGateShould != should) {
             lastGateShould = should;
             DiagLog.log("gate should=" + should + " fg=" + foregroundPackage
@@ -292,6 +294,7 @@ public class GuardService extends Service implements SensorEventListener {
         monitoringActive = false;
         mainHandler.removeCallbacks(tick);
         hideOverlay();
+        hideDebugOverlay();
         if (sensorManager != null) sensorManager.unregisterListener(this);
         closeCamera();
         super.onDestroy();
@@ -646,6 +649,7 @@ public class GuardService extends Service implements SensorEventListener {
     // ---------- decision + overlay ----------
 
     private void evaluate() {
+        updateDebugOverlay();
         if (!running || !monitoringActive) return;
         long now = System.currentTimeMillis();
         float thresholdCm = prefs.getFloat("thresholdCm", 25f);
@@ -686,6 +690,71 @@ public class GuardService extends Service implements SensorEventListener {
         boolean wantBlack = mode == 1 || (mode == 2 && now - tooCloseSince >= ESCALATE_MS);
         if (overlayView == null || overlayBlack != wantBlack) {
             showOverlay(wantBlack);
+        }
+    }
+
+
+    /** Debug-only overlay showing live face-recognition state.
+     *  Enabled from the debug page; small, translucent, touch-through. */
+    private void updateDebugOverlay() {
+        boolean want = running && monitoringActive
+                && prefs.getBoolean("debugOverlay", false);
+        if (!want) {
+            hideDebugOverlay();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+            hideDebugOverlay();
+            return;
+        }
+        if (debugOverlayView == null) {
+            TextView tv = new TextView(this);
+            tv.setTextColor(Color.WHITE);
+            tv.setTextSize(13);
+            tv.setPadding(24, 16, 24, 16);
+            tv.setBackgroundColor(0xAA000000);
+            int type = Build.VERSION.SDK_INT >= 26
+                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    : WindowManager.LayoutParams.TYPE_PHONE;
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    type,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.x = 16;
+            lp.y = 96;
+            try {
+                windowManager.addView(tv, lp);
+                debugOverlayView = tv;
+            } catch (Exception e) {
+                DiagLog.log("debug overlay error: " + e.getMessage());
+                return;
+            }
+        }
+        boolean faceFound = faceConfidence > 0 && currentRatio > 0;
+        debugOverlayView.setText(String.format(java.util.Locale.JAPAN,
+                "顔: %s 信頼度 %.2f\nratio %.3f 推定 %s\n近すぎ: %s / 前面: %s",
+                faceFound ? "検出中" : "なし",
+                faceConfidence,
+                currentRatio,
+                estimatedCm > 0
+                        ? String.format(java.util.Locale.JAPAN, "%.0fcm", estimatedCm)
+                        : "—",
+                tooClose ? "はい" : "いいえ",
+                foregroundPackage.isEmpty() ? "—" : foregroundPackage));
+    }
+
+    private void hideDebugOverlay() {
+        if (debugOverlayView != null) {
+            try {
+                windowManager.removeView(debugOverlayView);
+            } catch (Exception ignored) {
+            }
+            debugOverlayView = null;
         }
     }
 
