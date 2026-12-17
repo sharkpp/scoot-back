@@ -81,6 +81,7 @@ private final java.util.Map<String, View> pages =
 new java.util.LinkedHashMap<String, View>();
 private TextView logView;
 private EditText calibDistInput;
+private String lastValidCalibDist = "30";
 private boolean initializing = true;
 private LinearLayout lockContainer;
 private TextView lockQuestionView;
@@ -338,10 +339,35 @@ calibRow.addView(calibTexts, new LinearLayout.LayoutParams(
 calibDistInput = new EditText(this);
 calibDistInput.setInputType(
 InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-calibDistInput.setText(String.valueOf((int) prefs.getFloat("calibDistCm", 30f)));
-calibDistInput.setHint("cm");
-calibRow.addView(calibDistInput, new LinearLayout.LayoutParams(
-dp(70), ViewGroup.LayoutParams.WRAP_CONTENT));
+lastValidCalibDist = String.valueOf((int) prefs.getFloat("calibDistCm", 30f));
+calibDistInput.setText(lastValidCalibDist);
+calibDistInput.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+calibDistInput.setPadding(dp(8), dp(8), dp(32), dp(8));
+calibDistInput.setSelectAllOnFocus(true);
+calibDistInput.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+@Override public void onFocusChange(View v, boolean hasFocus) {
+if (hasFocus) return;
+try {
+float d = Float.parseFloat(calibDistInput.getText().toString().trim());
+if (d < 10 || d > 80) throw new NumberFormatException();
+lastValidCalibDist = calibDistInput.getText().toString().trim();
+} catch (Exception e) {
+calibDistInput.setText(lastValidCalibDist);
+}
+}
+});
+FrameLayout calibField = new FrameLayout(this);
+calibField.addView(calibDistInput, new FrameLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+TextView calibUnit = new TextView(this);
+calibUnit.setText("cm");
+calibUnit.setTextColor(COLOR_SUB);
+calibUnit.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+calibUnit.setPadding(0, 0, dp(8), 0);
+calibField.addView(calibUnit, new FrameLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+calibRow.addView(calibField, new LinearLayout.LayoutParams(
+dp(92), ViewGroup.LayoutParams.WRAP_CONTENT));
 Button calibButton = new Button(this);
 calibButton.setText("校正");
 calibButton.setAllCaps(false);
