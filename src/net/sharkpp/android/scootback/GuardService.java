@@ -93,6 +93,7 @@ public class GuardService extends Service implements SensorEventListener {
     public static volatile float lightLux = -1f;
     public static volatile boolean tooClose = false;
     public static volatile String foregroundPackage = "";
+    public static volatile String matchedTarget = "";
     public static volatile boolean monitoringActive = false;
     /** True while MainActivity is visible: distance measurement always runs
      *  then (overlay suppressed), regardless of target-app settings. */
@@ -161,6 +162,7 @@ public class GuardService extends Service implements SensorEventListener {
         if (uiVisible) {
             // Own UI on screen: always measure distance, never overlay,
             // so settings stay usable. Status is shown in the UI instead.
+            if (hasUsageAccess()) updateForegroundPackage();
             should = true;
             hideOverlay();
             if (cameraActive) status = "監視中（この画面では測定のみ）";
@@ -178,7 +180,8 @@ public class GuardService extends Service implements SensorEventListener {
                 updateForegroundPackage();
                 // Own app counts as monitored so calibration/live view work;
                 // the overlay itself is suppressed while our UI is foreground.
-                should = targets.contains(foregroundPackage)
+                matchedTarget = matchTarget(targets, foregroundPackage);
+                should = !matchedTarget.isEmpty()
                         || getPackageName().equals(foregroundPackage);
                 if (!should) status = "待機中（対象アプリ外）";
             }
@@ -200,12 +203,30 @@ public class GuardService extends Service implements SensorEventListener {
             status = "監視中";
         }
         monitoringActive = should && cameraActive;
-        if (!monitoringActive) updateDebugOverlay();
+        updateDebugOverlay();
         if (lastGateShould == null || lastGateShould != should) {
             lastGateShould = should;
             DiagLog.log("gate should=" + should + " fg=" + foregroundPackage
                     + " cameraActive=" + cameraActive + " status=" + status);
         }
+    }
+
+
+    /** Returns the selected target that the foreground package matches,
+     *  or "". WebAPKs (org.chromium.webapk.*) run inside Chrome, so
+     *  usage events report com.android.chrome as the foreground package
+     *  while one is open; treat Chrome as a match when any WebAPK is
+     *  selected. (That also monitors plain Chrome use — unavoidable,
+     *  as the OS does not distinguish them in usage events.) */
+    private String matchTarget(Set<String> targets, String fg) {
+        if (fg == null || fg.isEmpty()) return "";
+        if (targets.contains(fg)) return fg;
+        if ("com.android.chrome".equals(fg)) {
+            for (String t : targets) {
+                if (t.startsWith("org.chromium.webapk.")) return t;
+            }
+        }
+        return "";
     }
 
     private boolean hasUsageAccess() {
@@ -697,8 +718,9 @@ public class GuardService extends Service implements SensorEventListener {
     /** Debug-only overlay showing live face-recognition state.
      *  Enabled from the debug page; small, translucent, touch-through. */
     private void updateDebugOverlay() {
-        boolean want = running && monitoringActive
-                && prefs.getBoolean("debugOverlay", false);
+        // Shown whenever the service runs (not only while monitoring)
+        // so a target-app mismatch can be diagnosed on the spot.
+        boolean want = running && prefs.getBoolean("debugOverlay", false);
         if (!want) {
             hideDebugOverlay();
             return;
@@ -737,7 +759,7 @@ public class GuardService extends Service implements SensorEventListener {
         }
         boolean faceFound = faceConfidence > 0 && currentRatio > 0;
         debugOverlayView.setText(String.format(java.util.Locale.JAPAN,
-                "顔: %s 信頼度 %.2f\nratio %.3f 推定 %s\n近すぎ: %s / 前面: %s",
+                "顔: %s 信頼度 %.2f\nratio %.3f 推定 %s\n近すぎ: %s / 前面: %s\n対象判定: %s",
                 faceFound ? "検出中" : "なし",
                 faceConfidence,
                 currentRatio,
@@ -745,7 +767,8 @@ public class GuardService extends Service implements SensorEventListener {
                         ? String.format(java.util.Locale.JAPAN, "%.0fcm", estimatedCm)
                         : "—",
                 tooClose ? "はい" : "いいえ",
-                foregroundPackage.isEmpty() ? "—" : foregroundPackage));
+                foregroundPackage.isEmpty() ? "—" : foregroundPackage,
+                matchedTarget.isEmpty() ? "不一致" : "一致 (" + matchedTarget + ")"));
     }
 
     private void hideDebugOverlay() {
