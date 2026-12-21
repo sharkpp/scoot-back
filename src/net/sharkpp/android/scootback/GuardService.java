@@ -94,6 +94,7 @@ public class GuardService extends Service implements SensorEventListener {
     public static volatile boolean tooClose = false;
     public static volatile String foregroundPackage = "";
     public static volatile String matchedTarget = "";
+    public static volatile String foregroundClass = "";
     public static volatile boolean monitoringActive = false;
     /** True while MainActivity is visible: distance measurement always runs
      *  then (overlay suppressed), regardless of target-app settings. */
@@ -215,13 +216,17 @@ public class GuardService extends Service implements SensorEventListener {
     /** Returns the selected target that the foreground package matches,
      *  or "". WebAPKs (org.chromium.webapk.*) run inside Chrome, so
      *  usage events report com.android.chrome as the foreground package
-     *  while one is open; treat Chrome as a match when any WebAPK is
-     *  selected. (That also monitors plain Chrome use — unavoidable,
-     *  as the OS does not distinguish them in usage events.) */
+     *  while one is open. Plain Chrome must not match, so the WebAPK
+     *  case additionally requires the foreground activity class to be
+     *  Chrome's WebApkActivity/WebappActivity (usage events carry the
+     *  class name). Which WebAPK it is cannot be told apart, so any
+     *  selected WebAPK matches while any WebAPK is in front. */
     private String matchTarget(Set<String> targets, String fg) {
         if (fg == null || fg.isEmpty()) return "";
         if (targets.contains(fg)) return fg;
-        if ("com.android.chrome".equals(fg)) {
+        if ("com.android.chrome".equals(fg)
+                && (foregroundClass.contains("WebApkActivity")
+                        || foregroundClass.contains("WebappActivity"))) {
             for (String t : targets) {
                 if (t.startsWith("org.chromium.webapk.")) return t;
             }
@@ -255,9 +260,12 @@ public class GuardService extends Service implements SensorEventListener {
                 int type = event.getEventType();
                 if (type == UsageEvents.Event.ACTIVITY_RESUMED) {
                     foregroundPackage = event.getPackageName();
+                    foregroundClass = event.getClassName() == null
+                            ? "" : event.getClassName();
                 } else if (type == UsageEvents.Event.ACTIVITY_PAUSED
                         && event.getPackageName().equals(foregroundPackage)) {
                     foregroundPackage = "";
+                    foregroundClass = "";
                 }
             }
             lastUsageQueryAt = now;
@@ -759,7 +767,7 @@ public class GuardService extends Service implements SensorEventListener {
         }
         boolean faceFound = faceConfidence > 0 && currentRatio > 0;
         debugOverlayView.setText(String.format(java.util.Locale.JAPAN,
-                "顔: %s 信頼度 %.2f\nratio %.3f 推定 %s\n近すぎ: %s / 前面: %s\n対象判定: %s",
+                "顔: %s 信頼度 %.2f\nratio %.3f 推定 %s\n近すぎ: %s / 前面: %s\nクラス: %s\n対象判定: %s",
                 faceFound ? "検出中" : "なし",
                 faceConfidence,
                 currentRatio,
@@ -768,6 +776,7 @@ public class GuardService extends Service implements SensorEventListener {
                         : "—",
                 tooClose ? "はい" : "いいえ",
                 foregroundPackage.isEmpty() ? "—" : foregroundPackage,
+                foregroundClass.isEmpty() ? "—" : foregroundClass,
                 matchedTarget.isEmpty() ? "不一致" : "一致 (" + matchedTarget + ")"));
     }
 
