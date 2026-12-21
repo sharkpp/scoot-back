@@ -142,12 +142,14 @@ pageHost = new FrameLayout(this);
 root.addView(pageHost, new LinearLayout.LayoutParams(
 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 LinearLayout dashboardPage = makePage("ダッシュボード");
-LinearLayout setupPage = makePage("初期設定");
 LinearLayout settingsPage = makePage("設定");
 LinearLayout versionPage = makePage("バージョン情報");
 LinearLayout licensePage = makePage("ライセンス表示");
 LinearLayout debugPage = makePage("デバッグ");
 LinearLayout content = dashboardPage;
+// 初期設定は設定ページの一番下のセクションとして置く（メニュー項目なし）
+LinearLayout setupSection = new LinearLayout(this);
+setupSection.setOrientation(LinearLayout.VERTICAL);
 
 // ---- 状態 ----
 content.addView(sectionHeader("状態"));
@@ -182,8 +184,14 @@ startGuard(false);
 });
 content.addView(startStopButton);
 
+// ---- ダッシュボード: 対象アプリ ----
+dashboardPage.addView(sectionHeader("対象アプリ"));
+LinearLayout targetSection = new LinearLayout(this);
+targetSection.setOrientation(LinearLayout.VERTICAL);
+dashboardPage.addView(targetSection);
+
 // ---- 初期設定: 権限 ----
-content = setupPage;
+content = setupSection;
 content.addView(sectionHeader("権限"));
 TextView permSummaryMark = statusMark();
 permSummaryMark.setText("✅");
@@ -230,7 +238,7 @@ requestUsageAccess();
 }));
 
 // ---- 監視対象 ----
-content.addView(sectionHeader("監視対象"));
+content = targetSection;
 Spinner scopeSpinner = spinner(new String[]{"選んだアプリだけ", "すべてのアプリ"},
 prefs.getBoolean("targetOnly", true)? 0: 1,
 new AdapterView.OnItemSelectedListener() {
@@ -383,7 +391,7 @@ content.addView(divider());
 // ---- その他 ----
 content.addView(sectionHeader("その他"));
 batteryView = statusMark();
-content.addView(clickableRow("電池の最適化から除外", "監視が止まりにくくなる（任意）",
+setupSection.addView(clickableRow("電池の最適化から除外", "監視が止まりにくくなる（任意）",
 batteryView, new View.OnClickListener() {
 @Override public void onClick(View v) {
 requestBatteryExemption();
@@ -466,6 +474,8 @@ logView.setText("(ログなし)");
 });
 debugContainer.addView(logClear);
 
+settingsPage.addView(sectionHeader("初期設定"));
+settingsPage.addView(setupSection);
 buildVersionPage(versionPage);
 buildLicensePage(licensePage);
 
@@ -765,8 +775,8 @@ return prefs.getBoolean("developerMode", prefs.getBoolean("debugMode", false));
 private void rebuildDrawerMenu() {
 drawerMenu.removeAllViews();
 String[] items = developerMode()
-? new String[]{"ダッシュボード", "初期設定", "設定", "バージョン情報", "デバッグ"}
-: new String[]{"ダッシュボード", "初期設定", "設定", "バージョン情報"};
+? new String[]{"ダッシュボード", "設定", "バージョン情報", "デバッグ"}
+: new String[]{"ダッシュボード", "設定", "バージョン情報"};
 for (final String item : items) {
 TextView tv = new TextView(this);
 tv.setText(item);
