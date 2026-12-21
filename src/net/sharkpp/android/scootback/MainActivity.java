@@ -21,12 +21,15 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -69,6 +72,11 @@ private View permSummaryRow;
 private boolean permExpanded = false;
 private TextView batteryView;
 private TextView targetAppsSubView;
+private LinearLayout targetRowView;
+private LinearLayout pickerList;
+private EditText pickerSearch;
+private int pickerFilter = 0;
+private final List<String[]> pickerApps = new ArrayList<String[]>();
 private LinearLayout debugContainer;
 private FrameLayout pageHost;
 private LinearLayout drawerPanel;
@@ -146,6 +154,8 @@ LinearLayout settingsPage = makePage("設定");
 LinearLayout versionPage = makePage("バージョン情報");
 LinearLayout licensePage = makePage("ライセンス表示");
 LinearLayout debugPage = makePage("デバッグ");
+LinearLayout pickerPage = makeFixedPage("対象アプリを選択");
+buildPickerPage(pickerPage);
 LinearLayout content = dashboardPage;
 // 初期設定は設定ページの一番下のセクションとして置く（メニュー項目なし）
 LinearLayout setupSection = new LinearLayout(this);
@@ -246,6 +256,7 @@ new AdapterView.OnItemSelectedListener() {
 int position, long id) {
 if (initializing) return;
 prefs.edit().putBoolean("targetOnly", position == 0).apply();
+updateTargetRowEnabled();
 }
 @Override public void onNothingSelected(AdapterView<?> parent) {
 }
@@ -256,6 +267,7 @@ targetAppsSubView = new TextView(this);
 targetAppsSubView.setTextColor(COLOR_SUB);
 targetAppsSubView.setTextSize(13);
 LinearLayout targetRow = new LinearLayout(this);
+targetRowView = targetRow;
 targetRow.setOrientation(LinearLayout.VERTICAL);
 targetRow.setPadding(dp(16), dp(10), dp(16), dp(10));
 TextView targetTitle = new TextView(this);
@@ -520,6 +532,7 @@ initializing = false;
 updateLockRows();
 showLockIfNeeded();
 updateTargetAppsSub();
+updateTargetRowEnabled();
 updateLive();
 }
 
@@ -527,6 +540,8 @@ updateLive();
 public void onBackPressed() {
 if (drawerPanel != null && drawerPanel.getVisibility() == View.VISIBLE) {
 setDrawerOpen(false);
+} else if ("対象アプリを選択".equals(currentPage)) {
+showPage("ダッシュボード");
 } else if ("ライセンス表示".equals(currentPage)) {
 showPage("バージョン情報");
 } else if (!"ダッシュボード".equals(currentPage)) {
@@ -718,7 +733,21 @@ prefs.getFloat("thresholdCm", 25f)));
 }
 }
 
+private void updateTargetRowEnabled() {
+boolean enabled = prefs.getBoolean("targetOnly", true);
+if (targetRowView != null) {
+targetRowView.setEnabled(enabled);
+targetRowView.setClickable(enabled);
+targetRowView.setAlpha(enabled ? 1f : 0.4f);
+}
+updateTargetAppsSub();
+}
+
 private void updateTargetAppsSub() {
+if (!prefs.getBoolean("targetOnly", true)) {
+targetAppsSubView.setText("すべてのアプリが対象です（選択は使われません）");
+return;
+}
 Set<String> targets = prefs.getStringSet("targetPackages", null);
 if (targets == null || targets.isEmpty()) {
 targetAppsSubView.setText("未選択（タップして選ぶ）");
@@ -1011,60 +1040,160 @@ popup("設定画面を開けませんでした: " + e.getMessage());
 }
 }
 
+private LinearLayout makeFixedPage(String name) {
+LinearLayout page = new LinearLayout(this);
+page.setOrientation(LinearLayout.VERTICAL);
+page.setVisibility(View.GONE);
+pageHost.addView(page, new FrameLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+pages.put(name, page);
+return page;
+}
+
+private void buildPickerPage(LinearLayout page) {
+pickerSearch = new EditText(this);
+pickerSearch.setHint("アプリ名・パッケージ名で検索");
+pickerSearch.setSingleLine(true);
+LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+searchLp.setMargins(dp(16), dp(12), dp(16), dp(4));
+page.addView(pickerSearch, searchLp);
+pickerSearch.addTextChangedListener(new TextWatcher() {
+@Override public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+@Override public void onTextChanged(CharSequence c, int a, int b, int d) {}
+@Override public void afterTextChanged(Editable e) {
+rebuildPickerList();
+}
+});
+Spinner filter = spinner(new String[]{"すべて", "選択済み", "未選択"}, 0,
+new AdapterView.OnItemSelectedListener() {
+@Override public void onItemSelected(AdapterView<?> parent, View view,
+int position, long id) {
+pickerFilter = position;
+rebuildPickerList();
+}
+@Override public void onNothingSelected(AdapterView<?> parent) {}
+});
+LinearLayout filterRow = new LinearLayout(this);
+filterRow.setOrientation(LinearLayout.HORIZONTAL);
+filterRow.setGravity(Gravity.CENTER_VERTICAL);
+filterRow.setPadding(dp(16), dp(4), dp(16), dp(8));
+TextView filterLabel = new TextView(this);
+filterLabel.setText("絞り込み");
+filterLabel.setTextSize(15);
+filterRow.addView(filterLabel, new LinearLayout.LayoutParams(
+0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+filterRow.addView(filter);
+page.addView(filterRow);
+pickerList = new LinearLayout(this);
+pickerList.setOrientation(LinearLayout.VERTICAL);
+ScrollView scroll = new ScrollView(this);
+scroll.addView(pickerList);
+page.addView(scroll, new LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+}
+
 private void pickTargetApps() {
 PackageManager pm = getPackageManager();
 Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
 List<ResolveInfo> infos = pm.queryIntentActivities(query, 0);
 Map<String, String> byPackage = new LinkedHashMap<String, String>();
-for (ResolveInfo info: infos) {
+for (ResolveInfo info : infos) {
 String pkg = info.activityInfo.packageName;
 if (pkg.equals(getPackageName())) continue;
 if (!byPackage.containsKey(pkg)) {
 CharSequence label = info.loadLabel(pm);
-String name = label == null? "": label.toString().trim();
+String name = label == null ? "" : label.toString().trim();
 // Empty label -> show the package id instead.
-byPackage.put(pkg, name.length() > 0? name: pkg);
+byPackage.put(pkg, name.length() > 0 ? name : pkg);
 }
 }
-final List<String> packages = new ArrayList<String>(byPackage.keySet());
-Collections.sort(packages, new Comparator<String>() {
-@Override public int compare(String a, String b) {
-return byPackage.get(a).compareTo(byPackage.get(b));
+pickerApps.clear();
+for (Map.Entry<String, String> e : byPackage.entrySet()) {
+pickerApps.add(new String[]{e.getKey(), e.getValue()});
+}
+Collections.sort(pickerApps, new Comparator<String[]>() {
+@Override public int compare(String[] a, String[] b) {
+return a[1].compareTo(b[1]);
 }
 });
-String[] labels = new String[packages.size()];
-final boolean[] checked = new boolean[packages.size()];
+rebuildPickerList();
+showPage("対象アプリを選択");
+}
+
+private void rebuildPickerList() {
+if (pickerList == null) return;
+pickerList.removeAllViews();
+String query = pickerSearch.getText().toString().trim().toLowerCase(Locale.ROOT);
 Set<String> current = prefs.getStringSet("targetPackages", null);
-for (int i = 0; i < packages.size(); i++) {
-String pkg = packages.get(i);
-String name = byPackage.get(pkg);
-labels[i] = name.equals(pkg)? pkg: name + "\n" + pkg;
-checked[i] = current!= null && current.contains(pkg);
+PackageManager pm = getPackageManager();
+int shown = 0;
+for (final String[] app : pickerApps) {
+final String pkg = app[0];
+String name = app[1];
+boolean selected = current != null && current.contains(pkg);
+if (pickerFilter == 1 && !selected) continue;
+if (pickerFilter == 2 && selected) continue;
+if (!query.isEmpty()
+&& !name.toLowerCase(Locale.ROOT).contains(query)
+&& !pkg.toLowerCase(Locale.ROOT).contains(query)) continue;
+shown++;
+LinearLayout row = new LinearLayout(this);
+row.setOrientation(LinearLayout.HORIZONTAL);
+row.setGravity(Gravity.CENTER_VERTICAL);
+row.setPadding(dp(12), dp(8), dp(16), dp(8));
+final CheckBox check = new CheckBox(this);
+check.setChecked(selected);
+row.addView(check);
+ImageView icon = new ImageView(this);
+try {
+icon.setImageDrawable(pm.getApplicationIcon(pkg));
+} catch (Exception ignored) {
 }
-new AlertDialog.Builder(this)
-.setTitle("監視するアプリを選ぶ")
-.setMultiChoiceItems(labels, checked,
-new DialogInterface.OnMultiChoiceClickListener() {
-@Override public void onClick(DialogInterface dialog, int which,
-boolean isChecked) {
-checked[which] = isChecked;
+LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+iconLp.setMargins(dp(4), 0, dp(12), 0);
+row.addView(icon, iconLp);
+LinearLayout texts = new LinearLayout(this);
+texts.setOrientation(LinearLayout.VERTICAL);
+TextView title = new TextView(this);
+title.setText(name);
+title.setTextSize(16);
+texts.addView(title);
+if (!name.equals(pkg)) {
+TextView sub = new TextView(this);
+sub.setText(pkg);
+sub.setTextColor(COLOR_SUB);
+sub.setTextSize(12);
+texts.addView(sub);
 }
-})
-.setPositiveButton("OK", new DialogInterface.OnClickListener() {
-@Override public void onClick(DialogInterface dialog, int which) {
-Set<String> selected = new HashSet<String>();
-for (int i = 0; i < packages.size(); i++) {
-if (checked[i]) selected.add(packages.get(i));
-}
-prefs.edit().putStringSet("targetPackages", selected).apply();
+row.addView(texts, new LinearLayout.LayoutParams(
+0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+View.OnClickListener toggle = new View.OnClickListener() {
+@Override public void onClick(View v) {
+boolean now = !check.isChecked();
+check.setChecked(now);
+Set<String> set = new HashSet<String>();
+Set<String> cur = prefs.getStringSet("targetPackages", null);
+if (cur != null) set.addAll(cur);
+if (now) set.add(pkg); else set.remove(pkg);
+prefs.edit().putStringSet("targetPackages", set).apply();
 updateTargetAppsSub();
-popup("対象アプリを " + selected.size() + " 件選びました。"
-+ (selected.isEmpty()
-? "\n未選択だと監視は始まりません。": ""));
+if (pickerFilter != 0) rebuildPickerList();
 }
-})
-.setNegativeButton("キャンセル", null)
-.show();
+};
+row.setClickable(true);
+row.setOnClickListener(toggle);
+check.setClickable(false);
+pickerList.addView(row);
+pickerList.addView(divider());
+}
+if (shown == 0) {
+TextView none = new TextView(this);
+none.setText("該当するアプリがありません");
+none.setTextColor(COLOR_SUB);
+none.setPadding(dp(16), dp(16), dp(16), dp(16));
+pickerList.addView(none);
+}
 }
 
 // ---------- settings lock ----------
